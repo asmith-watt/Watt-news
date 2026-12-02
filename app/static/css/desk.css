@@ -241,6 +241,33 @@
 .cd-run-actions { display: flex; gap: 8px; }
 .cd-run-actions:empty { display: none; }
 
+/* Writing / fact-check step tracker (dashboard and article page) */
+.cd-run.has-progress { align-items: flex-start; }
+.cd-run.has-progress > .cd-spin { margin-top: 3px; }
+.cd-prog { list-style: none; margin: 10px 0 2px; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.cd-prog.hidden { display: none; }
+.cd-prog-item { min-width: 0; padding: 9px 12px; border-radius: 7px; background: rgba(255, 255, 255, .65); border: 1px solid rgba(35, 57, 95, .1); color: var(--ink); }
+.cd-prog-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.cd-prog-label { font-weight: 600; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-prog-link { margin-left: auto; font-size: 12.5px; color: var(--link); white-space: nowrap; }
+.cd-prog-steps { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; font-size: 12px; }
+.cd-prog-steps li { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.cd-prog-steps li + li::before { content: ""; width: 12px; height: 1px; margin: 0 6px; background: var(--line-strong); }
+@media (max-width: 560px) { .cd-prog-steps li + li::before { width: 0; margin: 0 5px; } }
+.cd-prog-steps svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.cd-prog-steps .cd-spin { width: 11px; height: 11px; border-width: 1.5px; }
+.cd-prog-dot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; border: 1.5px solid currentColor; opacity: .7; flex: none; }
+.cd-prog-steps li.is-done { color: var(--field); }
+.cd-prog-steps li.is-done + li::before, .cd-prog-steps li.is-done + li.is-current::before { background: var(--field); }
+.cd-prog-steps li.is-current { color: #23395F; font-weight: 600; }
+.cd-prog-steps li.is-failed { color: var(--brick); font-weight: 600; }
+.cd-prog-status { margin-top: 5px; font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; }
+.cd-prog-detail { color: var(--muted); }
+.cd-prog-item.is-failed .cd-prog-status { color: #7E3426; }
+.cd-prog-item.is-saved .cd-prog-status { color: var(--field); }
+.cd-prog-item.is-skipped, .cd-prog-item.is-waiting { opacity: .8; }
+@media (prefers-reduced-motion: reduce) { .cd-prog-steps .cd-spin { animation-duration: 2.4s; } }
+
 /* Soften Tailwind colour classes that page scripts still set on status boxes and badges */
 .cd .bg-yellow-100 { background-color: #F6F1E3; }
 .cd .text-yellow-700, .cd .text-yellow-800 { color: #6E5A33; }

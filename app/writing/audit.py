@@ -24,6 +24,8 @@ from dataclasses import dataclass
 
 from flask import current_app
 
+from app.writing.llm import WritingError, call_json, make_client, obj_schema
+from app.writing.progress import StepTracker
 from app.writing.sources import format_sources, gather_sources
 
 logger = logging.getLogger(__name__)
@@ -40,7 +42,7 @@ FIX_ACTIONS = ['replace_sentence', 'edit_phrase', 'delete_sentence',
                'add_attribution', 'soften_claim']
 
 
-class AuditError(RuntimeError):
+class AuditError(WritingError):
     pass
 
 
@@ -114,9 +116,7 @@ markers."""
 # Schemas (structured outputs)
 # --------------------------------------------------------------------------
 
-def _obj(properties):
-    return {'type': 'object', 'properties': properties,
-            'required': list(properties), 'additionalProperties': False}
+_obj = obj_schema
 
 
 AUDIT_SCHEMA = _obj({
@@ -201,26 +201,7 @@ def format_draft(draft):
 
 
 def _call_json(client, model, system, user, schema, effort):
-    """One structured-output request; returns (parsed_json, model_used)."""
-    with client.beta.messages.stream(
-        model=model,
-        max_tokens=32000,
-        system=system,
-        messages=[{'role': 'user', 'content': user}],
-        output_config={'effort': effort,
-                       'format': {'type': 'json_schema', 'schema': schema}},
-        # On a safety decline, re-run on Anthropic's recommended fallback model
-        betas=['server-side-fallback-2026-07-01'],
-        extra_body={'fallbacks': 'default'},
-    ) as stream:
-        response = stream.get_final_message()
-
-    if response.stop_reason == 'refusal':
-        raise AuditError('Claude declined this request')
-    if response.stop_reason == 'max_tokens':
-        raise AuditError('The response was too long and got cut off')
-    text = next((b.text for b in response.content if b.type == 'text'), '')
-    return json.loads(text), response.model
+    return call_json(client, model, system, user, schema, effort, error=AuditError)
 
 
 def audit_draft(client, model, title, draft, sources_block):
@@ -277,7 +258,6 @@ def draft_to_audit(content):
 def run_audit(content, workflow_run, client=None):
     """Audit and patch an article's draft; save the audit, the patch and a new
     final version. Returns the final ContentVersion; raises AuditError."""
-    import anthropic
     from app import db
     from app.models import ContentVersion, PatchedVersion, VersionAudit
 
@@ -286,13 +266,19 @@ def run_audit(content, workflow_run, client=None):
         raise AuditError('This article has no draft text to audit')
 
     if client is None:
-        api_key = current_app.config.get('ANTHROPIC_API_KEY')
-        if not api_key:
-            raise AuditError('ANTHROPIC_API_KEY is not configured')
-        client = anthropic.Anthropic(api_key=api_key)
+        client = make_client()
     model = current_app.config.get('AUDIT_MODEL') or DEFAULT_MODEL
 
-    sources_block = format_sources(gather_sources(content))
+    tracker = StepTracker('audit', workflow_run)
+    label = f"Version {version.id}" + (f" ({version.ai_model})" if version.ai_model else '')
+    tracker.add(version.id, label, step='sources')
+    tracker.set_summary('Fact-checking the draft')
+    tracker.flush(force=True)
+
+    sources = gather_sources(content)
+    sources_block = format_sources(sources)
+    tracker.step(version.id, 'audit', f"against {len(sources)} source{'s' if len(sources) != 1 else ''}")
+    tracker.flush()
     draft = Draft(version.id, version.content, version.deck or '',
                   version.teaser or '', version.summary or '')
 
@@ -311,6 +297,9 @@ def run_audit(content, workflow_run, client=None):
     # Keep the audit even if the patch fails, so editors can still read it
     db.session.commit()
 
+    n = len(audit.issues)
+    tracker.step(version.id, 'patch', f"fixing {n} issue{'s' if n != 1 else ''}" if n else 'no issues found')
+    tracker.flush()
     patch = patch_draft(client, model, draft, audit, sources_block)
     db.session.add(PatchedVersion(
         workflow_run_id=workflow_run.id,
@@ -336,8 +325,7 @@ def run_audit(content, workflow_run, client=None):
     db.session.flush()
     content.selected_version_id = final.id
 
-    n = len(audit.issues)
-    workflow_run.message = (f'Audited version {version.id}: {n} issue(s), '
-                            f'risk {audit.overall_risk}')
-    db.session.commit()
+    tracker.step(version.id, 'saved', f'risk {audit.overall_risk}', content_id=content.id)
+    tracker.set_summary(f'Audited version {version.id}: {n} issue(s), risk {audit.overall_risk}')
+    tracker.flush(force=True)   # commits the final version too
     return final

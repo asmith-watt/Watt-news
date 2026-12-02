@@ -46,6 +46,14 @@ class Config:
     # AUDIT_ENGINE: 'n8n' (default) or 'native' for "Fact-check and fix".
     AUDIT_ENGINE = os.environ.get('AUDIT_ENGINE', 'n8n').lower()
     AUDIT_MODEL = os.environ.get('AUDIT_MODEL', 'claude-opus-5-5')
+    # WRITER_ENGINE: 'n8n' (default) or 'native' for writing from candidates
+    # (dashboard button and scheduled runs)
+    WRITER_ENGINE = os.environ.get('WRITER_ENGINE', 'n8n').lower()
+    WRITER_MODEL = os.environ.get('WRITER_MODEL', 'claude-opus-5-5')
+    WRITER_MAX_ARTICLES = int(os.environ.get('WRITER_MAX_ARTICLES', 20))  # per run, as n8n
+    WRITER_CONCURRENCY = int(os.environ.get('WRITER_CONCURRENCY', 4))
+    # Copy check: unquoted runs of this many words matching a source get rewritten
+    WRITER_COPY_RUN_WORDS = int(os.environ.get('WRITER_COPY_RUN_WORDS', 10))
 
     # Celery Configuration
     _redis_url = os.environ.get('REDIS_URL') or os.environ.get('CELERY_BROKER_URL') or 'redis://localhost:6379/0'

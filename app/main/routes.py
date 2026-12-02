@@ -656,6 +656,14 @@ def trigger_candidate_content_workflow(id):
         flash('Access denied', 'error')
         return redirect(url_for('main.dashboard'))
 
+    if current_app.config.get('WRITER_ENGINE') == 'native':
+        from app.tasks import start_native_writing
+        run = start_native_writing(publication,
+                                   author_profile_id=request.form.get('author_profile_id', type=int),
+                                   triggered_by_id=current_user.id)
+        return redirect(url_for('main.dashboard', publication_id=id, workflow_id=run.id,
+                                workflow_type='candidate_content_generation'))
+
     workflow_url = current_app.config.get('N8N_CANDIDATE_CONTENT_WORKFLOW_URL')
     if not workflow_url:
         flash('Candidate content workflow URL is not configured. Set N8N_CANDIDATE_CONTENT_WORKFLOW_URL environment variable.', 'error')

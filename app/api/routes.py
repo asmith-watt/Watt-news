@@ -507,10 +507,14 @@ def get_workflow_status(workflow_id):
     if not workflow:
         return jsonify({'error': 'Workflow not found'}), 404
 
+    from app.writing.progress import decode
+    progress, message = decode(workflow.message)
+
     return jsonify({
         'id': workflow.id,
         'status': workflow.status,
-        'message': workflow.message,
+        'message': message,
+        'progress': progress,
         'publication_id': workflow.publication_id,
         'created_at': workflow.created_at.isoformat() if workflow.created_at else None,
         'completed_at': workflow.completed_at.isoformat() if workflow.completed_at else None

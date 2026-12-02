@@ -43,7 +43,7 @@ def parse_source_urls(source_url_str):
 
 def gather_sources(content):
     """Return a list of Source for a NewsContent, best text first per URL."""
-    from app.models import CandidateArticle, StaticSource
+    from app.models import CandidateArticle
 
     urls = parse_source_urls(content.source_url)
 
@@ -59,27 +59,28 @@ def gather_sources(content):
         if url not in urls:
             urls.append(url)
 
-    sources = []
-    for url in urls:
-        static = _static_source_for(url, StaticSource)
-        if static is not None:
-            sources.append(_make(url, static.name, static.content, 'static_source'))
-            continue
+    return [source_for_url(url, candidates.get(url)) for url in urls]
 
-        cand = candidates.get(url)
-        meta = (cand.extra_metadata or {}) if cand else {}
-        if meta.get('full_content'):
-            sources.append(_make(url, cand.title or url, meta['full_content'], 'candidate'))
-            continue
 
-        scraped = _scrape(url)
-        if scraped:
-            sources.append(_make(url, scraped[0] or (cand.title if cand else url), scraped[1], 'firecrawl'))
-        elif cand and cand.snippet:
-            sources.append(_make(url, cand.title or url, cand.snippet, 'snippet'))
-        else:
-            sources.append(Source(url=url, title=url, text='', origin='unavailable'))
-    return sources
+def source_for_url(url, candidate=None):
+    """The best text we can get for one URL: a StaticSource, the candidate's
+    enriched page content, Firecrawl, then the candidate's snippet."""
+    from app.models import StaticSource
+
+    static = _static_source_for(url, StaticSource)
+    if static is not None:
+        return _make(url, static.name, static.content, 'static_source')
+
+    meta = (candidate.extra_metadata or {}) if candidate else {}
+    if meta.get('full_content'):
+        return _make(url, candidate.title or url, meta['full_content'], 'candidate')
+
+    scraped = _scrape(url)
+    if scraped:
+        return _make(url, scraped[0] or (candidate.title if candidate else url), scraped[1], 'firecrawl')
+    if candidate and candidate.snippet:
+        return _make(url, candidate.title or url, candidate.snippet, 'snippet')
+    return Source(url=url, title=url, text='', origin='unavailable')
 
 
 def format_sources(sources):

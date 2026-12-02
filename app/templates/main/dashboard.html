@@ -64,10 +64,16 @@
     {% endif %}
 
     <!-- Workflow status -->
-    <div id="workflow-status" class="cd-notice hidden" role="status" style="margin-bottom:16px">
+    <div id="workflow-status" class="cd-notice cd-run hidden" role="status" aria-live="polite" style="margin-bottom:16px">
         <span id="workflow-spinner" class="cd-spin"></span>
-        <span id="workflow-message" style="font-weight:500"></span>
-        <span class="cd-spacer"></span>
+        <div class="cd-run-body">
+            <div class="cd-run-line">
+                <span id="workflow-message" style="font-weight:500"></span>
+                <span id="workflow-elapsed" class="cd-run-meta num"></span>
+                <span id="workflow-actions" class="cd-run-actions"></span>
+            </div>
+            <ol id="workflow-progress" class="cd-prog hidden"></ol>
+        </div>
         <button onclick="dismissWorkflowStatus()" class="cd-icon-btn" aria-label="Dismiss">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round"/></svg>
         </button>
@@ -324,6 +330,7 @@
 </div>
 {% endif %}
 
+<script src="{{ url_for('static', filename='js/run-progress.js') }}"></script>
 <script>
 let workflowPollInterval = null;
 let currentWorkflowId = null;
@@ -353,6 +360,21 @@ function showWorkflowStatus(status, message, isComplete = false) {
     }
 }
 
+function showWorkflowProgress(data) {
+    const banner = document.getElementById('workflow-status');
+    const list = document.getElementById('workflow-progress');
+    const elapsedEl = document.getElementById('workflow-elapsed');
+    if (!data.progress) {
+        banner.classList.remove('has-progress');
+        list.classList.add('hidden');
+        elapsedEl.textContent = '';
+        return;
+    }
+    banner.classList.add('has-progress');
+    RunProgress.render(list, data.progress, {linkFor: item => `/content/${item.content_id}`});
+    elapsedEl.textContent = RunProgress.elapsed(data.progress, data.completed_at);
+}
+
 function dismissWorkflowStatus() {
     const banner = document.getElementById('workflow-status');
     banner.classList.add('hidden');
@@ -378,8 +400,16 @@ function pollWorkflowStatus(workflowId, runningMsg) {
                 return;
             }
 
+            // Native runs report step-by-step progress; n8n runs don't
+            showWorkflowProgress(data);
             if (data.status === 'running' || data.status === 'pending') {
-                showWorkflowStatus(data.status, runningMsg);
+                showWorkflowStatus(data.status, data.message || runningMsg);
+            } else if (data.status === 'completed' && data.progress) {
+                // Leave the finished steps up, with links to the new articles
+                showWorkflowStatus('completed', data.message || 'Done');
+                clearInterval(workflowPollInterval);
+                document.getElementById('workflow-actions').innerHTML =
+                    '<button class="cd-btn cd-btn--sm" onclick="dismissWorkflowStatus(); location.reload()">Show new articles</button>';
             } else if (data.status === 'completed') {
                 showWorkflowStatus('completed', data.message || 'Workflow completed successfully!');
                 clearInterval(workflowPollInterval);

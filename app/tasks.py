@@ -56,6 +56,13 @@ def trigger_scheduled_content_workflow(publication_id):
     if not publication.is_active:
         return {'error': f'Publication {publication_id} is not active'}
 
+    if current_app.config.get('WRITER_ENGINE') == 'native':
+        default_author = AuthorProfile.query.filter_by(
+            publication_id=publication.id, is_default=True, is_active=True
+        ).first()
+        run = start_native_writing(publication, author_profile_id=default_author.id if default_author else None)
+        return {'success': True, 'workflow_id': run.id, 'publication_id': publication_id}
+
     workflow_url = current_app.config.get('N8N_CANDIDATE_CONTENT_WORKFLOW_URL')
     if not workflow_url:
         return {'error': 'N8N_CANDIDATE_CONTENT_WORKFLOW_URL not configured'}
@@ -1284,6 +1291,70 @@ def revise_content_version(revision_id):
     revision.completed_at = datetime.utcnow()
     db.session.commit()
     return {'status': revision.status}
+
+
+def start_native_writing(publication, author_profile_id=None, triggered_by_id=None):
+    """Create a candidate-writing WorkflowRun and queue the native writer."""
+    run = WorkflowRun(
+        id=str(uuid.uuid4()),
+        publication_id=publication.id,
+        triggered_by_id=triggered_by_id,
+        workflow_type='candidate_content_generation',
+        status='pending',
+        message='Queued',
+    )
+    db.session.add(run)
+    db.session.commit()
+    write_candidate_content.delay(run.id, author_profile_id)
+    return run
+
+
+@celery.task(name='app.tasks.write_candidate_content', time_limit=1800, soft_time_limit=1740)
+def write_candidate_content(workflow_run_id, author_profile_id=None):
+    """Native candidate writing: an article per selected candidate.
+
+    Replaces the n8n candidate content workflow. Progress goes on the
+    WorkflowRun, which the dashboard polls. Scheduled runs (no user) email
+    the publication's notification list when done, as n8n runs did on start.
+    """
+    from app.writing.writer import run_candidate_writing
+
+    run = WorkflowRun.query.get(workflow_run_id)
+    if not run:
+        logger.error(f"Writing workflow run {workflow_run_id} not found")
+        return {'error': 'workflow run not found'}
+    publication = run.publication
+    author = AuthorProfile.query.get(author_profile_id) if author_profile_id else None
+
+    run.status = 'running'
+    db.session.commit()
+
+    errors = []
+    try:
+        summary = run_candidate_writing(publication, run, author=author)
+        from app.writing.progress import encode
+        run.status = 'failed' if summary.candidates and not summary.written else 'completed'
+        run.message = encode(summary.progress) if summary.progress else summary.message()
+        result = {
+            'success': run.status == 'completed',
+            'candidates': summary.candidates,
+            'articles_written': len(summary.written),
+            'failed': len(summary.failed),
+            'skipped': len(summary.skipped),
+        }
+        errors = [f'Candidate {c}: {e}' for c, e in summary.failed]
+    except Exception as e:
+        logger.error(f"Writing for publication {publication.id} failed: {e}", exc_info=True)
+        db.session.rollback()
+        run.status = 'failed'
+        run.message = str(e)
+        result = {'error': str(e)}
+
+    run.completed_at = datetime.utcnow()
+    db.session.commit()
+    if run.triggered_by_id is None:
+        _notify_safe(publication, 'candidate_content_generation', result, errors)
+    return result
 
 
 @celery.task(name='app.tasks.audit_content', time_limit=900, soft_time_limit=840)

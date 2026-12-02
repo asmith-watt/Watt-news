@@ -345,6 +345,7 @@
     </div>
 </div>
 
+<script src="{{ url_for('static', filename='js/run-progress.js') }}"></script>
 <script>
 function updateStatus(status) {
     if (!confirm(`Are you sure you want to ${status} this content?`)) {
@@ -748,12 +749,20 @@ function startAuditPolling(workflowId) {
         .then(response => response.json())
         .then(data => {
             const statusDiv = document.getElementById('auditStatus');
+            if (data.progress) showAuditProgress(statusDiv, data);
 
             if (data.status === 'completed') {
                 clearInterval(auditPollingInterval);
                 statusDiv.classList.remove('bg-yellow-100');
                 statusDiv.classList.add('bg-green-100');
-                statusDiv.innerHTML = '<span class="text-green-800">Audit completed! Reloading...</span>';
+                if (data.progress) {
+                    statusDiv.classList.remove('is-working');
+                    statusDiv.classList.add('is-done');
+                    statusDiv.querySelector('.cd-spin').classList.add('hidden');
+                    statusDiv.querySelector('.audit-msg').textContent = (data.message || 'Done') + ' · reloading…';
+                } else {
+                    statusDiv.innerHTML = '<span class="text-green-800">Audit completed! Reloading...</span>';
+                }
                 // Reload page to show the new final version
                 setTimeout(() => location.reload(), 1000);
             } else if (data.status === 'failed') {
@@ -761,7 +770,8 @@ function startAuditPolling(workflowId) {
                 resetAuditButton();
                 statusDiv.classList.remove('bg-yellow-100');
                 statusDiv.classList.add('bg-red-100');
-                statusDiv.innerHTML = '<span class="text-red-800">Audit failed: ' + (data.message || 'Unknown error') + '</span>';
+                statusDiv.classList.remove('cd-run', 'has-progress', 'is-working');
+                statusDiv.innerHTML = '<span class="text-red-800">Audit failed: ' + escapeHtml(data.message || 'Unknown error') + '</span>';
             }
             // If still running/pending, continue polling
         })
@@ -770,6 +780,23 @@ function startAuditPolling(workflowId) {
             console.error('Polling error:', error);
         });
     }, 2000); // Poll every 2 seconds
+}
+
+// Native fact-checks report their steps (see static/js/run-progress.js)
+function showAuditProgress(statusDiv, data) {
+    if (!statusDiv.querySelector('.cd-prog')) {
+        statusDiv.classList.remove('bg-yellow-100');
+        statusDiv.classList.add('cd-run', 'has-progress', 'is-working');
+        statusDiv.innerHTML =
+            '<span class="cd-spin" aria-hidden="true"></span>' +
+            '<div class="cd-run-body"><div class="cd-run-line">' +
+            '<span class="audit-msg" style="font-weight:500"></span>' +
+            '<span class="audit-elapsed cd-run-meta num"></span></div>' +
+            '<ol class="cd-prog"></ol></div>';
+    }
+    statusDiv.querySelector('.audit-msg').textContent = data.message || 'Fact-checking';
+    statusDiv.querySelector('.audit-elapsed').textContent = RunProgress.elapsed(data.progress, data.completed_at);
+    RunProgress.render(statusDiv.querySelector('.cd-prog'), data.progress);
 }
 
 function resetAuditButton() {

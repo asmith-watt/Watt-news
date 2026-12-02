@@ -113,6 +113,8 @@ def _build_subject(publication, job_type, stats):
     elif job_type == 'candidate_content_generation':
         if stats.get('error'):
             return f'[WATT] Candidate content generation FAILED — {pub_name}'
+        if 'articles_written' in stats:
+            return f'[WATT] {stats["articles_written"]} article(s) written — {pub_name}'
         return f'[WATT] Candidate content generation triggered — {pub_name}'
     return f'[WATT] Job complete — {pub_name}'
 
