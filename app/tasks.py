@@ -1284,3 +1284,51 @@ def revise_content_version(revision_id):
     revision.completed_at = datetime.utcnow()
     db.session.commit()
     return {'status': revision.status}
+
+
+@celery.task(name='app.tasks.audit_content', time_limit=900, soft_time_limit=840)
+def audit_content(workflow_run_id):
+    """Native "Fact-check and fix": audit, patch and grade an article's drafts.
+
+    Replaces the n8n audit workflow. Progress and errors go on the WorkflowRun,
+    which the article page already polls.
+    """
+    from app.models import NewsContent
+    from app.writing.audit import run_audit
+
+    run = WorkflowRun.query.get(workflow_run_id)
+    if not run:
+        logger.error(f"Audit workflow run {workflow_run_id} not found")
+        return {'error': 'workflow run not found'}
+
+    content_id = int(run.message.split(':')[1]) if (run.message or '').startswith('content_id:') else None
+    content = NewsContent.query.get(content_id) if content_id else None
+    if content is None:
+        run.status = 'failed'
+        run.message = f'Article {content_id} not found'
+        run.completed_at = datetime.utcnow()
+        db.session.commit()
+        return {'status': 'failed'}
+
+    run.status = 'running'
+    db.session.commit()
+
+    try:
+        final = run_audit(content, run)
+        run.status = 'completed'
+        result = {'status': 'completed', 'final_version_id': final.id}
+    except SoftTimeLimitExceeded:
+        db.session.rollback()
+        run.status = 'failed'
+        run.message = 'Timed out auditing the drafts'
+        result = {'status': 'failed'}
+    except Exception as e:
+        logger.error(f"Audit for content {content_id} failed: {e}", exc_info=True)
+        db.session.rollback()
+        run.status = 'failed'
+        run.message = str(e)
+        result = {'status': 'failed'}
+
+    run.completed_at = datetime.utcnow()
+    db.session.commit()
+    return result

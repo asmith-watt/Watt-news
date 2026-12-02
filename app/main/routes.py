@@ -1097,6 +1097,14 @@ def trigger_audit(id):
     if not content.versions:
         return jsonify({'error': 'No versions to audit. This article has no AI-generated versions.'}), 400
 
+    # Native (app/writing/audit.py) or n8n. ?engine= / {"engine": ...} overrides
+    # the AUDIT_ENGINE config so the two can be compared on the same article.
+    body = request.get_json(silent=True) or {}
+    engine = (body.get('engine') or request.args.get('engine')
+              or current_app.config.get('AUDIT_ENGINE', 'n8n')).lower()
+    if engine == 'native':
+        return _trigger_native_audit(content)
+
     workflow_url = current_app.config.get('N8N_AUDIT_WORKFLOW_URL')
     if not workflow_url:
         return jsonify({'error': 'Audit workflow URL is not configured. Set N8N_AUDIT_WORKFLOW_URL environment variable.'}), 400
@@ -1166,6 +1174,32 @@ def trigger_audit(id):
         'success': True,
         'workflow_id': workflow_id,
         'message': 'Audit workflow started'
+    })
+
+
+def _trigger_native_audit(content):
+    """Queue the native audit task; the page polls the WorkflowRun as before."""
+    from app.tasks import audit_content
+
+    if not current_app.config.get('ANTHROPIC_API_KEY'):
+        return jsonify({'error': 'ANTHROPIC_API_KEY is not configured.'}), 400
+
+    workflow_id = str(uuid.uuid4())
+    db.session.add(WorkflowRun(
+        id=workflow_id,
+        publication_id=content.publication_id,
+        triggered_by_id=current_user.id,
+        workflow_type='audit',
+        status='pending',
+        message=f'content_id:{content.id}',
+    ))
+    db.session.commit()
+
+    audit_content.delay(workflow_id)
+    return jsonify({
+        'success': True,
+        'workflow_id': workflow_id,
+        'message': 'Audit started'
     })
 
 

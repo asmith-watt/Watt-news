@@ -42,6 +42,11 @@ class Config:
     N8N_CANDIDATE_CONTENT_WORKFLOW_URL = os.environ.get('N8N_CANDIDATE_CONTENT_WORKFLOW_URL')
     N8N_RECIPE_WORKFLOW_URL = os.environ.get('N8N_RECIPE_WORKFLOW_URL')
 
+    # Native writing pipeline (app/writing/), replacing n8n stage by stage.
+    # AUDIT_ENGINE: 'n8n' (default) or 'native' for "Fact-check and fix".
+    AUDIT_ENGINE = os.environ.get('AUDIT_ENGINE', 'n8n').lower()
+    AUDIT_MODEL = os.environ.get('AUDIT_MODEL', 'claude-opus-5-5')
+
     # Celery Configuration
     _redis_url = os.environ.get('REDIS_URL') or os.environ.get('CELERY_BROKER_URL') or 'redis://localhost:6379/0'
     # Heroku Redis uses rediss:// (SSL) - add required SSL params
