@@ -63,12 +63,14 @@ def create_app(config_class=Config):
     from app.api import bp as api_bp
     from app.admin import bp as admin_bp
     from app.newsletter import bp as newsletter_bp
+    from app.inbound import bp as inbound_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(newsletter_bp)
+    app.register_blueprint(inbound_bp)
 
     for name in CSRF_EXEMPT_BLUEPRINTS:
         if name in app.blueprints:

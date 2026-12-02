@@ -1290,7 +1290,7 @@ def writing_runs(id):
     now = datetime.utcnow()
     runs = WorkflowRun.query.filter(
         WorkflowRun.publication_id == id,
-        WorkflowRun.workflow_type.in_(['submit_url', 'content_recipe']),
+        WorkflowRun.workflow_type.in_(['submit_url', 'content_recipe', 'press_release']),
         WorkflowRun.created_at >= now - timedelta(hours=3),
     ).order_by(WorkflowRun.created_at.desc()).limit(20).all()
 

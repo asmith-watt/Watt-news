@@ -97,5 +97,16 @@ class Config:
     MAILGUN_DOMAIN = os.environ.get('MAILGUN_DOMAIN')
     MAILGUN_FROM = os.environ.get('MAILGUN_FROM', 'WATT Automation <noreply@mg.example.com>')
 
+    # Press releases forwarded to the inbound mailbox (Mailgun store() route)
+    # The inbound route can live in the client's own Mailgun account: its HTTP
+    # webhook signing key verifies notifications, and its API key fetches the
+    # stored messages (falls back to MAILGUN_API_KEY when it's the same account)
+    MAILGUN_WEBHOOK_SIGNING_KEY = os.environ.get('MAILGUN_WEBHOOK_SIGNING_KEY')
+    MAILGUN_INBOUND_API_KEY = os.environ.get('MAILGUN_INBOUND_API_KEY')
+    PRESS_RELEASE_MODEL = os.environ.get('PRESS_RELEASE_MODEL', 'claude-opus-5-5')
+    # Reject mail whose DKIM check failed at Mailgun (From headers are easy to forge)
+    PRESS_RELEASE_REQUIRE_DKIM = os.environ.get('PRESS_RELEASE_REQUIRE_DKIM', 'true').lower() == 'true'
+    PRESS_RELEASE_MAX_PER_HOUR = int(os.environ.get('PRESS_RELEASE_MAX_PER_HOUR', 20))
+
     # Pagination
     ITEMS_PER_PAGE = 20

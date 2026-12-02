@@ -755,3 +755,46 @@ class ArticleTemplate(db.Model):
 
     def __repr__(self):
         return f'<ArticleTemplate {self.name}>'
+
+
+class PressReleaseSubmission(db.Model):
+    """A press release an editor forwarded to the inbound mailbox.
+
+    Mailgun stores the email and notifies us; a Celery task fetches it, pulls
+    the release text out of the body or attachments, saves it as a
+    StaticSource, and fires the recipe workflow to draft the rewrite.
+
+    Status: received -> processing -> generating -> drafted,
+    or rejected (unknown/unauthenticated sender), needs_routing (no single
+    publication for the sender), failed.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.String(512), unique=True, nullable=False)
+    message_url = db.Column(db.String(1024))  # Mailgun storage URL, kept ~3 days
+    from_email = db.Column(db.String(256), index=True)
+    subject = db.Column(db.String(1024))
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    publication_id = db.Column(db.Integer, db.ForeignKey('publication.id'), nullable=True, index=True)
+    status = db.Column(db.String(32), default='received', index=True)
+    error = db.Column(db.Text)
+
+    headline = db.Column(db.String(512))
+    organization = db.Column(db.String(256))
+    extracted_text = db.Column(db.Text)
+    editor_instructions = db.Column(db.Text)
+    embargo_until = db.Column(db.String(128))  # as written in the release
+    attachments = db.Column(db.JSON)  # [{name, content_type, chars, used}]
+
+    static_source_id = db.Column(db.Integer, db.ForeignKey('static_source.id', ondelete='SET NULL'), nullable=True)
+    workflow_run_id = db.Column(db.String(36), db.ForeignKey('workflow_run.id'), nullable=True, index=True)
+
+    received_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user = db.relationship('User')
+    publication = db.relationship('Publication', backref='press_release_submissions')
+    static_source = db.relationship('StaticSource')
+    workflow_run = db.relationship('WorkflowRun')
+
+    def __repr__(self):
+        return f'<PressReleaseSubmission {self.id} ({self.status})>'

@@ -21,12 +21,12 @@ Publication (single tenant)
 
 Articles are written on demand, natively in Flask (production sets `WRITER_ENGINE=native` and `AUDIT_ENGINE=native`; `n8n` falls back to the old workflows):
 
-- **Entry points:** a candidate row's Write article button, the dashboard URL box, and recipes (several sources plus instructions, also started from selected rows on the candidates page). All queue `write_article_job`.
+- **Entry points:** a candidate row's Write article button, the dashboard URL box, recipes (several sources plus instructions, also started from selected rows on the candidates page), and press releases forwarded by email (`app/press_release.py`). All queue `write_article_job`.
 - **Steps:** outline from the sources (the "air gap": the writer never sees source wording) → draft → copy check (rewrites passages that match a source) → first fact-check and fix (`WRITER_AUTO_AUDIT`) → saved. Live progress rides on `WorkflowRun.message` as `progress:<json>` (`app/writing/progress.py`).
 - **Fact-check and fix** on the article page re-runs the audit (`audit_content`).
 - **Site topics** are synced daily from Mindful CMS into `site_topic` (`app/writing/taxonomy.py`) and suggested per article.
 
-Still on n8n: image generation (`N8N_IMAGE_WORKFLOW_URL`) and press releases (`N8N_RECIPE_WORKFLOW_URL`). n8n calls back into the `api` blueprint.
+Still on n8n: image generation (`N8N_IMAGE_WORKFLOW_URL`). n8n calls back into the `api` blueprint.
 
 ## Blueprints
 
@@ -37,6 +37,7 @@ Still on n8n: image generation (`N8N_IMAGE_WORKFLOW_URL`) and press releases (`N
 | `admin` | `/admin` | Publications, users, sources, newsletter templates |
 | `api` | `/api` | REST API for n8n callbacks (auth via `X-API-Key` header) |
 | `newsletter` | `/newsletter` | Newsletter builder, rendering, Ghost push |
+| `inbound` | `/inbound` | Mailgun inbound webhook for forwarded press releases (HMAC-signed; see `docs/press-release-intake.md`) |
 
 ## Key Models (`app/models.py`)
 
@@ -47,6 +48,7 @@ Still on n8n: image generation (`N8N_IMAGE_WORKFLOW_URL`) and press releases (`N
 - **ContentVersion** — one per LLM (ai_provider, ai_model, quality_score, content fields, CMS/Ghost push tracking).
 - **VersionAudit** — audit findings (issues JSON, overall_risk).
 - **PatchedVersion** — editor bot patched draft.
+- **PressReleaseSubmission** — a press release an editor emailed in; saved as a StaticSource and drafted by the native writer (`app/press_release.py`).
 - **WorkflowRun** — tracks n8n workflow execution (UUID passed to n8n, callbacks update status).
 - **NewsletterTemplate / Newsletter / NewsletterItem** — newsletter assembly.
 

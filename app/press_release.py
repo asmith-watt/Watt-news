@@ -1,0 +1,594 @@
+"""Turn a forwarded press-release email into a drafted article.
+
+Flow (run by the process_press_release Celery task):
+  fetch the stored MIME from Mailgun -> check the sender -> pick the
+  publication -> extract text from the body and attachments -> ask Claude
+  which part is the release and what the editor asked for -> save the release
+  as a StaticSource -> start the native writer on it (n8n's recipe workflow
+  when WRITER_ENGINE=n8n) -> finish_submission() marks it drafted or failed
+  and emails the editor the link.
+"""
+import email
+import email.policy
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import uuid
+import zipfile
+from datetime import datetime, timedelta
+from email.utils import parseaddr
+from html.parser import HTMLParser
+from urllib.parse import urlparse
+from xml.etree import ElementTree
+
+import requests
+from flask import current_app, url_for
+from sqlalchemy import func
+
+from app import db
+from app.models import (AuthorProfile, PressReleaseSubmission, StaticSource,
+                        User, WorkflowRun)
+from app.notifications import send_email
+
+logger = logging.getLogger(__name__)
+
+_PDF_TEXT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'research', 'pdf_text.py')
+
+MAX_ATTACHMENT_CHARS = 60_000
+MAX_BODY_CHARS = 30_000
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+class PressReleaseError(Exception):
+    """A failure worth telling the forwarding editor about, in plain words."""
+
+
+# --- Fetching -------------------------------------------------------------
+
+def fetch_stored_mime(message_url):
+    """Raw MIME bytes of a message Mailgun stored for us."""
+    host = urlparse(message_url).hostname or ''
+    # The API key goes with this request, so only ever send it to Mailgun
+    if not (host == 'mailgun.net' or host.endswith('.mailgun.net')):
+        raise PressReleaseError(f'Refusing to fetch a message from {host}')
+    api_key = current_app.config.get('MAILGUN_INBOUND_API_KEY') or current_app.config.get('MAILGUN_API_KEY')
+    if not api_key:
+        raise RuntimeError('MAILGUN_INBOUND_API_KEY is not configured')
+    resp = requests.get(message_url, auth=('api', api_key),
+                        headers={'Accept': 'message/rfc2822'}, timeout=60)
+    resp.raise_for_status()
+    mime = resp.json().get('body-mime')
+    if not mime:
+        raise RuntimeError('Mailgun returned no body-mime for the stored message')
+    return mime.encode('utf-8', errors='surrogateescape') if isinstance(mime, str) else mime
+
+
+# --- Parsing --------------------------------------------------------------
+
+class _TextExtractor(HTMLParser):
+    _BLOCK = {'p', 'div', 'br', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'blockquote'}
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style', 'head'):
+            self._skip += 1
+        elif tag in self._BLOCK:
+            self.parts.append('\n')
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style', 'head') and self._skip:
+            self._skip -= 1
+        elif tag in self._BLOCK:
+            self.parts.append('\n')
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.parts.append(data)
+
+
+def html_to_text(html):
+    parser = _TextExtractor()
+    parser.feed(html)
+    text = ''.join(parser.parts).replace('\xa0', ' ')
+    text = re.sub(r'[ \t]+', ' ', text)
+    return re.sub(r'\n\s*\n\s*\n+', '\n\n', text).strip()
+
+
+def docx_to_text(data):
+    """Paragraph text of a .docx, without pulling in python-docx."""
+    ns = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        root = ElementTree.fromstring(zf.read('word/document.xml'))
+    paragraphs = []
+    for p in root.iter(f'{ns}p'):
+        text = ''.join(
+            (node.text or '') if node.tag == f'{ns}t' else '\t' if node.tag == f'{ns}tab' else '\n'
+            for node in p.iter() if node.tag in (f'{ns}t', f'{ns}tab', f'{ns}br')
+        )
+        paragraphs.append(text)
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(paragraphs)).strip()
+
+
+def pdf_to_text(data, max_chars=MAX_ATTACHMENT_CHARS):
+    """Extract PDF text in a subprocess (pdfplumber leaks memory; see pdf_text.py)."""
+    with tempfile.NamedTemporaryFile(suffix='.pdf') as tmp:
+        tmp.write(data)
+        tmp.flush()
+        result = subprocess.run([sys.executable, '-I', _PDF_TEXT_SCRIPT, tmp.name, str(max_chars)],
+                                capture_output=True, timeout=300)
+    if result.returncode != 0:
+        stderr = result.stderr.decode('utf-8', errors='replace').strip()
+        raise ValueError(f'PDF extraction failed: {stderr[-300:]}')
+    return result.stdout.decode('utf-8', errors='replace').strip()
+
+
+def _part_text(part):
+    try:
+        content = part.get_content()
+    except (LookupError, ValueError):
+        content = (part.get_payload(decode=True) or b'').decode('utf-8', errors='replace')
+    if isinstance(content, bytes):
+        content = content.decode('utf-8', errors='replace')
+    if part.get_content_type() == 'text/html':
+        return html_to_text(content)
+    return content.strip()
+
+
+def _body_text(msg):
+    body = msg.get_body(preferencelist=('plain', 'html'))
+    return _part_text(body) if body is not None else ''
+
+
+def _attachment_text(part, name, content_type):
+    """(text, note). note explains anything we could not read."""
+    data = part.get_payload(decode=True) or b''
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        return '', 'too large'
+    lower = name.lower()
+    if content_type == 'application/pdf' or lower.endswith('.pdf'):
+        return pdf_to_text(data), None
+    if lower.endswith('.docx') or content_type == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+        return docx_to_text(data), None
+    if content_type in ('text/plain', 'text/html', 'text/markdown') or lower.endswith(('.txt', '.md', '.htm', '.html')):
+        return _part_text(part), None
+    if lower.endswith('.doc') or lower.endswith('.msg'):
+        return '', 'format not supported yet'
+    return '', None  # images, calendar files, etc.: not source text
+
+
+def parse_email(raw):
+    """Pull the pieces we need out of a raw MIME message.
+
+    Returns dict(from_email, subject, headers, body, attachments) where
+    attachments is a list of dict(name, content_type, text, note). An attached
+    email (Outlook "forward as attachment") contributes its body as an
+    attachment and its own attachments alongside.
+    """
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    attachments = []
+    _collect_attachments(msg, attachments)
+    return {
+        'from_email': parseaddr(str(msg.get('From', '')))[1].strip().lower(),
+        'subject': str(msg.get('Subject', '') or ''),
+        'headers': msg,
+        'body': _body_text(msg)[:MAX_BODY_CHARS],
+        'attachments': attachments,
+    }
+
+
+def _leaf_parts(msg):
+    """Non-container parts, not descending into attached emails."""
+    for part in msg.iter_parts():
+        if part.get_content_type() == 'message/rfc822':
+            yield part
+        elif part.is_multipart():
+            yield from _leaf_parts(part)
+        else:
+            yield part
+
+
+def _collect_attachments(msg, out, depth=0):
+    if not msg.is_multipart():
+        return out
+    body = msg.get_body(preferencelist=('plain', 'html'))
+    for part in _leaf_parts(msg):
+        if part is body:
+            continue
+        content_type = part.get_content_type()
+        if content_type == 'message/rfc822':
+            inner = next(part.iter_parts(), None)
+            if depth < 3 and inner is not None:
+                out.append({
+                    'name': f"Attached email: {inner.get('Subject', '(no subject)')}",
+                    'content_type': content_type,
+                    'text': _body_text(inner)[:MAX_ATTACHMENT_CHARS],
+                    'note': None,
+                })
+                _collect_attachments(inner, out, depth + 1)
+            continue
+        name = part.get_filename() or ''
+        # Unnamed text parts are alternative bodies, inline images are logos
+        if not name or part.get_content_maintype() == 'image':
+            continue
+        try:
+            text, note = _attachment_text(part, name, content_type)
+        except Exception as e:  # one bad attachment shouldn't sink the email
+            logger.warning(f'Press release: could not read attachment {name!r}: {e}')
+            text, note = '', 'could not be read'
+        out.append({'name': name, 'content_type': content_type,
+                    'text': text[:MAX_ATTACHMENT_CHARS], 'note': note})
+    return out
+
+
+def dkim_passed(msg):
+    """Mailgun records its DKIM verdict in a header on the stored message."""
+    return str(msg.get('X-Mailgun-Dkim-Check-Result', '')).strip().lower() == 'pass'
+
+
+# --- Sender and publication -------------------------------------------------
+
+def find_sender(from_email):
+    if not from_email:
+        return None
+    return User.query.filter(func.lower(User.email) == from_email.lower(), User.is_active.is_(True)).first()
+
+
+def resolve_publication(user):
+    """The publication to draft for, or None when the sender has 0 or 2+."""
+    pubs = [p for p in user.publications if p.is_active]
+    return pubs[0] if len(pubs) == 1 else None
+
+
+# --- Claude ----------------------------------------------------------------
+
+_OUTPUT_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'is_press_release': {'type': 'boolean'},
+        'source': {'type': 'string', 'enum': ['body', 'attachment']},
+        'attachment_number': {'type': 'integer'},
+        'press_release_text': {'type': 'string'},
+        'headline': {'type': 'string'},
+        'organization': {'type': 'string'},
+        'editor_instructions': {'type': 'string'},
+        'embargo_until': {'type': 'string'},
+        'reason': {'type': 'string'},
+    },
+    'required': ['is_press_release', 'source', 'attachment_number', 'press_release_text', 'headline',
+                 'organization', 'editor_instructions', 'embargo_until', 'reason'],
+    'additionalProperties': False,
+}
+
+_SYSTEM_PROMPT = """You sort emails that editors at a news publication forward to an intake mailbox. \
+Each one should contain a press release the editor wants written up as an article.
+
+Work out:
+- whether the email contains a press release (or similar announcement) that could be written up. \
+Set is_press_release false for anything else, and say why in reason.
+- where the release is. If one of the numbered attachments holds the full release, set source to \
+"attachment", attachment_number to its number, and leave press_release_text empty. Otherwise set \
+source to "body", attachment_number to 0, and copy the release from the email body into \
+press_release_text word for word, removing only forwarding headers ("From:/Sent:/To:/Subject:" \
+blocks), email signatures, legal disclaimers, and unsubscribe footers. Do not rewrite or summarise it.
+- editor_instructions: anything the forwarding editor wrote themselves, usually above the forwarded \
+message, about how to cover it (angle, length, what to emphasise). Copy it as written; empty if none. \
+A bare "FYI" or "see below" is not an instruction.
+- headline: the release's own headline, or a short factual one if it has none.
+- organization: who issued the release.
+- embargo_until: the embargo date and time exactly as the release states it, or empty if there is none."""
+
+
+def analyze_email(parsed):
+    import anthropic
+
+    api_key = current_app.config.get('ANTHROPIC_API_KEY')
+    if not api_key:
+        raise RuntimeError('ANTHROPIC_API_KEY is not configured')
+
+    parts = [f"Subject: {parsed['subject']}\n\n## Email body\n\n{parsed['body'] or '(empty)'}"]
+    for i, att in enumerate(parsed['attachments'], start=1):
+        if att['text']:
+            parts.append(f"## Attachment {i}: {att['name']}\n\n{att['text']}")
+        else:
+            parts.append(f"## Attachment {i}: {att['name']}\n\n(no readable text{': ' + att['note'] if att['note'] else ''})")
+
+    client = anthropic.Anthropic(api_key=api_key)
+    response = client.beta.messages.create(
+        model=current_app.config.get('PRESS_RELEASE_MODEL', 'claude-opus-5-5'),
+        max_tokens=16000,
+        system=_SYSTEM_PROMPT,
+        messages=[{'role': 'user', 'content': '\n\n'.join(parts)}],
+        output_config={'effort': 'low', 'format': {'type': 'json_schema', 'schema': _OUTPUT_SCHEMA}},
+        # On a safety decline, re-run on Anthropic's recommended fallback model
+        betas=['server-side-fallback-2026-07-01'],
+        extra_body={'fallbacks': 'default'},
+    )
+    if response.stop_reason == 'refusal':
+        raise PressReleaseError('The email could not be processed automatically.')
+    if response.stop_reason == 'max_tokens':
+        raise PressReleaseError('The press release was too long to process from the email body; '
+                                'try forwarding it as a PDF or Word attachment.')
+    text = next((b.text for b in response.content if b.type == 'text'), '')
+    return json.loads(text)
+
+
+def choose_release_text(parsed, analysis):
+    if analysis['source'] == 'attachment':
+        n = analysis.get('attachment_number') or 0
+        if 1 <= n <= len(parsed['attachments']) and parsed['attachments'][n - 1]['text']:
+            return parsed['attachments'][n - 1]['text'], n
+    text = (analysis.get('press_release_text') or '').strip()
+    return text, None
+
+
+# --- Generation -------------------------------------------------------------
+
+def _default_author(publication_id):
+    return (AuthorProfile.query
+            .filter_by(publication_id=publication_id, is_default=True, is_active=True)
+            .first())
+
+
+def _save_release_source(submission):
+    headline = submission.headline or submission.subject or 'Press release'
+    source = StaticSource(
+        publication_id=submission.publication_id,
+        name=f'Press release: {headline}'[:256],
+        content=f'# {headline}\n\n{submission.extracted_text}',
+        created_by_id=submission.user_id,
+    )
+    db.session.add(source)
+    db.session.flush()
+    submission.static_source_id = source.id
+    return source
+
+
+def trigger_draft(submission, base_url):
+    """Save the release as a StaticSource and start the writer on it.
+
+    Native: one article job (outline, draft, copy check, first fact-check),
+    which calls finish_submission() when it ends. n8n: the recipe workflow,
+    whose completion callback does the same.
+    """
+    if current_app.config.get('WRITER_ENGINE') == 'native':
+        from app.tasks import start_article_job
+        source = _save_release_source(submission)
+        author = _default_author(submission.publication_id)
+        run = start_article_job(
+            submission.publication, 'press_release', triggered_by_id=submission.user_id,
+            static_source_ids=[source.id],
+            author_profile_id=author.id if author else None,
+            instructions=submission.editor_instructions,
+            finish_base_url=base_url,
+        )
+        submission.workflow_run_id = run.id
+        submission.status = 'generating'
+        db.session.commit()
+        return
+
+    workflow_url = current_app.config.get('N8N_RECIPE_WORKFLOW_URL')
+    if not workflow_url:
+        raise RuntimeError('N8N_RECIPE_WORKFLOW_URL is not configured')
+
+    source = _save_release_source(submission)
+    workflow_id = str(uuid.uuid4())
+    run = WorkflowRun(id=workflow_id, publication_id=submission.publication_id,
+                      triggered_by_id=submission.user_id, workflow_type='press_release', status='pending')
+    db.session.add(run)
+    db.session.flush()
+    submission.workflow_run_id = workflow_id
+    db.session.commit()
+
+    with current_app.test_request_context(base_url=base_url):
+        source_url = url_for('main.serve_static_source', token=source.token, _external=True)
+
+    payload = {
+        'publication_id': submission.publication_id,
+        'workflow_id': workflow_id,
+        'recipe_name': source.name,
+        'candidates': [{'id': source.id, 'title': source.name, 'url': source_url}],
+    }
+    author = _default_author(submission.publication_id)
+    if author and author.style_guide:
+        payload['author_name'] = author.name
+        payload['author_style_guide'] = author.style_guide
+    if submission.editor_instructions:
+        payload['override_instructions'] = submission.editor_instructions
+
+    try:
+        requests.post(workflow_url, json=payload, headers={'Content-Type': 'application/json'}, timeout=5)
+    except requests.exceptions.Timeout:
+        pass  # fire-and-forget: n8n has it, the response just didn't come back in time
+    except requests.exceptions.RequestException as e:
+        run.status = 'failed'
+        run.message = str(e)
+        db.session.commit()
+        raise RuntimeError(f'Could not reach the content workflow: {e}')
+
+    run.status = 'running'
+    submission.status = 'generating'
+    db.session.commit()
+
+
+# --- Orchestration ------------------------------------------------------------
+
+def _recent_count(submission):
+    since = datetime.utcnow() - timedelta(hours=1)
+    return PressReleaseSubmission.query.filter(
+        PressReleaseSubmission.user_id == submission.user_id,
+        PressReleaseSubmission.id != submission.id,
+        PressReleaseSubmission.received_at >= since,
+        PressReleaseSubmission.status.in_(('generating', 'drafted', 'processing')),
+    ).count()
+
+
+def process_submission(submission, base_url):
+    """Run one submission from fetched email to triggered workflow.
+
+    Sets submission.status and replies to the editor; raises only for
+    unexpected errors (which the task records as failed).
+    """
+    submission.status = 'processing'
+    db.session.commit()
+
+    parsed = parse_email(fetch_stored_mime(submission.message_url))
+    submission.from_email = parsed['from_email'] or submission.from_email
+    submission.subject = parsed['subject'][:1024] or submission.subject
+
+    user = find_sender(submission.from_email)
+    if user is None:
+        # No reply: we don't send mail back to arbitrary addresses
+        return _finish(submission, 'rejected', f'{submission.from_email} is not a WATT user')
+    submission.user_id = user.id
+    if current_app.config.get('PRESS_RELEASE_REQUIRE_DKIM', True) and not dkim_passed(parsed['headers']):
+        # The From header may be forged, so don't reply to it either
+        return _finish(submission, 'rejected', 'DKIM check did not pass')
+    if _recent_count(submission) >= current_app.config.get('PRESS_RELEASE_MAX_PER_HOUR', 20):
+        _finish(submission, 'rejected', 'Hourly limit reached')
+        return notify_editor(submission, 'limit')
+
+    publication = resolve_publication(user)
+    if publication is None:
+        _finish(submission, 'needs_routing', 'Sender has no single active publication')
+        return notify_editor(submission, 'needs_routing')
+    submission.publication_id = publication.id
+
+    submission.attachments = [
+        {'name': a['name'], 'content_type': a['content_type'], 'chars': len(a['text']), 'note': a['note']}
+        for a in parsed['attachments']
+    ]
+    if not parsed['body'] and not any(a['text'] for a in parsed['attachments']):
+        _finish(submission, 'failed', 'No readable text in the email or its attachments')
+        return notify_editor(submission, 'failed')
+
+    analysis = analyze_email(parsed)
+    submission.headline = (analysis.get('headline') or '')[:512] or None
+    submission.organization = (analysis.get('organization') or '')[:256] or None
+    submission.editor_instructions = (analysis.get('editor_instructions') or '').strip() or None
+    submission.embargo_until = (analysis.get('embargo_until') or '').strip()[:128] or None
+    if not analysis.get('is_press_release'):
+        _finish(submission, 'failed', f"Not a press release: {analysis.get('reason') or ''}".strip())
+        return notify_editor(submission, 'not_press_release')
+
+    text, used = choose_release_text(parsed, analysis)
+    if not text:
+        _finish(submission, 'failed', 'Could not find the release text')
+        return notify_editor(submission, 'failed')
+    submission.extracted_text = text
+    if used:
+        submission.attachments[used - 1] = {**submission.attachments[used - 1], 'used': True}
+    db.session.commit()
+
+    trigger_draft(submission, base_url)
+    notify_editor(submission, 'generating')
+
+
+def _finish(submission, status, error=None):
+    submission.status = status
+    submission.error = error
+    db.session.commit()
+
+
+# --- Replies -------------------------------------------------------------------
+
+def notify_editor(submission, kind, content_url=None):
+    """Reply to the editor who forwarded the release. Never raises."""
+    if not submission.from_email:
+        return
+    subject_ref = submission.headline or submission.subject or 'your press release'
+    pub = submission.publication.name if submission.publication else None
+    if kind == 'generating':
+        subject = f'[WATT] Drafting: {subject_ref}'
+        text = f'Got it. A draft of "{subject_ref}" is being written for {pub}. You\'ll get another email when it is ready.'
+        if submission.editor_instructions:
+            text += f'\n\nYour notes, passed to the writer:\n{submission.editor_instructions}'
+        if submission.embargo_until:
+            text += f'\n\nNote: the release is embargoed until {submission.embargo_until}. Hold the draft until then.'
+    elif kind == 'drafted':
+        subject = f'[WATT] Draft ready: {subject_ref}'
+        text = f'The draft of "{subject_ref}" for {pub} is ready to review'
+        text += f':\n\n{content_url}' if content_url else ' in WATT.'
+        if submission.embargo_until:
+            text += f'\n\nReminder: embargoed until {submission.embargo_until}.'
+    elif kind == 'needs_routing':
+        subject = f'[WATT] Which publication? {subject_ref}'
+        text = ("We couldn't tell which publication this press release is for, because your account isn't "
+                "linked to exactly one publication. Ask an admin to check your publication access, then forward it again.")
+    elif kind == 'not_press_release':
+        subject = f'[WATT] Not drafted: {subject_ref}'
+        text = ("This email doesn't look like a press release, so no draft was written."
+                + (f'\n\nReason: {submission.error}' if submission.error else ''))
+    elif kind == 'limit':
+        subject = f'[WATT] Not drafted: {subject_ref}'
+        text = "You've forwarded a lot of press releases in the last hour. Please wait a while and forward this one again."
+    elif kind == 'error':
+        # Internal failure: the details are on the submission, not for the email
+        subject = f'[WATT] Could not draft: {subject_ref}'
+        text = 'Something went wrong drafting this press release. The WATT team has the details.'
+    else:  # failed
+        subject = f'[WATT] Could not draft: {subject_ref}'
+        text = 'Something went wrong drafting this press release.' + (
+            f'\n\n{submission.error}' if submission.error else '')
+    try:
+        send_email(submission.from_email, subject, text)
+    except Exception as e:
+        logger.error(f'Press release {submission.id}: reply email failed: {e}')
+
+
+def finish_submission(workflow, content=None, base_url=None):
+    """A press-release writing run ended: mark the submission drafted or
+    failed and email the editor. Called by the native article job (with the
+    article it saved) and by n8n's completion callback. Never raises."""
+    submission = PressReleaseSubmission.query.filter_by(workflow_run_id=workflow.id).first()
+    if submission is None or submission.status != 'generating':
+        return
+    try:
+        if workflow.status == 'failed':
+            submission.status = 'failed'
+            submission.error = workflow.message or 'The writer failed'
+            db.session.commit()
+            notify_editor(submission, 'error')
+            return
+        submission.status = 'drafted'
+        db.session.commit()
+        content = content or find_drafted_content(submission)
+        notify_editor(submission, 'drafted', content_url=_content_url(submission, content, base_url))
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f'Press release {submission.id}: finishing failed: {e}', exc_info=True)
+
+
+def _content_url(submission, content, base_url=None):
+    """Link for the editor's email; built outside a request in the worker."""
+    from flask import has_request_context
+    endpoint, args = (('main.view_content', {'id': content.id}) if content
+                      else ('main.dashboard', {'publication_id': submission.publication_id}))
+    if has_request_context() or not base_url:
+        try:
+            return url_for(endpoint, _external=True, **args)
+        except RuntimeError:   # no request and no SERVER_NAME
+            return None
+    with current_app.test_request_context(base_url=base_url):
+        return url_for(endpoint, _external=True, **args)
+
+
+def find_drafted_content(submission):
+    """The NewsContent written from this submission's static source, if we can tell."""
+    from app.models import NewsContent
+    if not submission.static_source:
+        return None
+    token = submission.static_source.token
+    return (NewsContent.query
+            .filter(NewsContent.publication_id == submission.publication_id,
+                    NewsContent.source_url.contains(token))
+            .order_by(NewsContent.created_at.desc())
+            .first())

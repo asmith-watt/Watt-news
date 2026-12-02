@@ -538,6 +538,10 @@ def complete_workflow(workflow_id):
 
     db.session.commit()
 
+    if workflow.workflow_type == 'press_release':
+        from app.press_release import finish_submission
+        finish_submission(workflow)
+
     return jsonify({
         'success': True,
         'id': workflow.id,

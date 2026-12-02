@@ -1132,6 +1132,45 @@ def revise_content_version(revision_id):
     return {'status': revision.status}
 
 
+@celery.task(name='app.tasks.process_press_release', bind=True, max_retries=3,
+             default_retry_delay=120, time_limit=900, soft_time_limit=840)
+def process_press_release(self, submission_id, base_url):
+    """Turn a forwarded press-release email into a draft (see app/press_release.py)."""
+    from app.models import PressReleaseSubmission
+    from app.press_release import PressReleaseError, notify_editor, process_submission
+
+    submission = db.session.get(PressReleaseSubmission, submission_id)
+    if submission is None or submission.status not in ('received', 'processing'):
+        return
+    try:
+        process_submission(submission, base_url)
+    except PressReleaseError as e:
+        db.session.rollback()
+        submission.status = 'failed'
+        submission.error = str(e)
+        db.session.commit()
+        if submission.user_id:
+            notify_editor(submission, 'failed')
+    except requests.exceptions.RequestException as e:
+        # Mailgun storage fetch hiccup: worth a retry while the message is still stored
+        db.session.rollback()
+        logger.warning(f'Press release {submission_id}: fetch failed, retrying: {e}')
+        try:
+            raise self.retry(exc=e)
+        except self.MaxRetriesExceededError:
+            submission.status = 'failed'
+            submission.error = f'Could not fetch the email from Mailgun: {e}'
+            db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f'Press release {submission_id} failed')
+        submission.status = 'failed'
+        submission.error = str(e)[:2000]
+        db.session.commit()
+        if submission.user_id:
+            notify_editor(submission, 'error')
+
+
 @celery.task(name='app.tasks.sync_site_topics', time_limit=600, soft_time_limit=540)
 def sync_site_topics():
     """Daily refresh of the publication websites' topic trees from Mindful."""
@@ -1162,7 +1201,7 @@ def start_audit(content, triggered_by_id=None):
 
 def start_article_job(publication, workflow_type, triggered_by_id=None, candidate_ids=(), urls=(),
                       static_source_ids=(), author_profile_id=None, instructions=None,
-                      template_id=None):
+                      template_id=None, finish_base_url=None):
     """Create a WorkflowRun and queue the native writer for one article."""
     run = WorkflowRun(
         id=str(uuid.uuid4()),
@@ -1181,6 +1220,7 @@ def start_article_job(publication, workflow_type, triggered_by_id=None, candidat
         'author_profile_id': author_profile_id,
         'instructions': instructions,
         'template_id': template_id,   # None: the writer picks the format
+        'base_url': finish_base_url,  # for links in follow-up emails (press releases)
     })
     return run
 
@@ -1229,6 +1269,11 @@ def write_article_job(workflow_run_id, spec):
         result = {'status': 'failed', 'error': str(e)}
     run.completed_at = datetime.utcnow()
     db.session.commit()
+    if run.workflow_type == 'press_release':
+        from app.models import NewsContent
+        from app.press_release import finish_submission
+        saved = db.session.get(NewsContent, result['content_id']) if result.get('content_id') else None
+        finish_submission(run, content=saved, base_url=spec.get('base_url'))
     return result
 
 
