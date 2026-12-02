@@ -1,26 +1,25 @@
-"""Fact-check, patch and pick the best draft: the native "QA Patch Editor".
+"""Fact-check and patch a draft: the native "QA Patch Editor".
 
-Replaces the n8n audit workflow. Same three steps, same prompts at heart:
+Replaces the n8n audit workflow, minus its grading step (the client no longer
+writes each article in three LLMs, so there is nothing to choose between):
 
-1. Audit each draft against its sources  -> VersionAudit
-2. Patch each draft from its audit       -> PatchedVersion
-3. Grade the patched drafts, pick one    -> a new final ContentVersion
+1. Audit the draft against its sources  -> VersionAudit
+2. Patch the draft from its audit       -> PatchedVersion
+3. Save the patched draft               -> a new final ContentVersion
 
 Differences from the n8n version, on purpose:
 - The auditor and patcher get the source text directly (see sources.py)
   instead of scraping URLs mid-conversation.
 - Paragraphs are numbered for the auditor so issue locations line up.
-- The grader returns the winning version's id, not a rewritten article, and the
-  final version takes deck/teaser/summary from that same draft. (n8n copied them
-  from whichever draft happened to be selected, so they could mismatch the body.)
+- Deck, teaser and summary are audited and patched with the body. (n8n checked
+  only the body, and copied the rest from whichever draft happened to be
+  selected, so they could mismatch or contradict it.)
 - Model names are recorded from the API response, not self-reported.
 
-The Claude calls are pure functions so drafts can be audited in parallel
-threads; only `run_audit` touches the database.
+The Claude calls are pure functions; only `run_audit` touches the database.
 """
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from flask import current_app
@@ -34,6 +33,7 @@ DEFAULT_MODEL = 'claude-opus-5-5'
 RISK_LEVELS = ['low', 'low-medium', 'medium', 'medium-high', 'high']
 EVIDENCE_STATUSES = ['found_in_sources', 'partial', 'not_found_in_sources',
                      'contradicted_by_sources', 'not_applicable']
+ISSUE_FIELDS = ['body', 'deck', 'teaser', 'summary']
 ISSUE_CATEGORIES = ['unsupported_claim', 'numeric_or_date_error', 'missing_attribution',
                     'overstated_claim', 'contradiction', 'vague_quantity', 'ai_style']
 FIX_ACTIONS = ['replace_sentence', 'edit_phrase', 'delete_sentence',
@@ -50,7 +50,8 @@ class AuditError(RuntimeError):
 
 AUDIT_SYSTEM = """You are a meticulous fact-checking editor at a trade publication.
 
-You are given a draft news article and the source material it was written from. \
+You are given a draft news article (its deck, teaser, summary and body) and the \
+source material it was written from. \
 The sources are the complete reporting record: a claim is supported only if the \
 source text supports it. If a source is marked truncated or unavailable, say so \
 in the evidence notes rather than treating its missing text as proof a claim is \
@@ -68,9 +69,16 @@ a hard number, percentage or figure; the fix uses the number (vague_quantity).
 7. Common AI writing tics: stock phrases, filler transitions, and heavy em-dash \
 use (ai_style).
 
-Paragraphs in the draft are numbered [P0], [P1], ... Use those numbers for \
-paragraph_index, count sentences from 0 within the paragraph, and quote the \
-problem text exactly as it appears in the draft.
+Hold the deck, teaser and summary to the same standard as the body. They are \
+what most readers see first, so a claim there needs the same support, and they \
+must not contradict the body or the sources. If the same error appears in the \
+body and in the deck, report it once for each field.
+
+Set field to where the problem is. Paragraphs in the body are numbered [P0], \
+[P1], ... For body issues use those numbers for paragraph_index and count \
+sentences from 0 within the paragraph; for deck, teaser and summary issues, \
+count sentences from 0 within that field and set paragraph_index to 0. Quote \
+the problem text exactly as it appears in that field.
 
 Each issue needs a concrete recommended fix. replacement_text is the full \
 replacement for the quoted text (empty for delete_sentence). Never introduce a \
@@ -81,8 +89,9 @@ risk_summary explains that rating in one or two sentences. A clean draft gets \
 an empty issues list and "low". Report only real problems; don't pad the list."""
 
 PATCH_SYSTEM = """You are a patch editor at a trade publication. You get a draft \
-article, a fact-check report listing issues with recommended fixes, and the \
-source material.
+article (deck, teaser, summary and body), a fact-check report listing issues \
+with recommended fixes, and the source material. Each issue names the field it \
+applies to.
 
 Apply the fixes conservatively:
 - Change as little as possible. Leave every passage the report does not flag \
@@ -93,22 +102,13 @@ word for word as it is.
 a change.
 - You may adapt a recommended fix so it reads naturally in context, but it must \
 still resolve the issue.
+- If a fix to the body changes a fact that the deck, teaser or summary also \
+states, bring that field into line even if the report missed it. Otherwise leave \
+those fields exactly as they are.
 
-Return the full patched article body as plain paragraphs separated by blank \
-lines, without the [P0] paragraph markers."""
-
-GRADE_SYSTEM = """You are an editor choosing which version of an article to \
-publish in a trade publication. Every version has already been fact-checked and \
-patched, so judge them as writing:
-- Clarity and readability
-- A strong, compelling lead
-- Logical flow and structure
-- Professional tone for an industry-literate audience
-- Information density: concrete facts and figures over generic statements
-
-Pick exactly one version. In reason, say in one or two sentences why it beat \
-the others."""
-
+Return every field in full, including ones you did not change. Return the body \
+as plain paragraphs separated by blank lines, without the [P0] paragraph \
+markers."""
 
 # --------------------------------------------------------------------------
 # Schemas (structured outputs)
@@ -123,6 +123,7 @@ AUDIT_SCHEMA = _obj({
     'overall_risk': {'type': 'string', 'enum': RISK_LEVELS},
     'risk_summary': {'type': 'string'},
     'issues': {'type': 'array', 'items': _obj({
+        'field': {'type': 'string', 'enum': ISSUE_FIELDS},
         'category': {'type': 'string', 'enum': ISSUE_CATEGORIES},
         'location': _obj({
             'paragraph_index': {'type': 'integer'},
@@ -142,24 +143,25 @@ AUDIT_SCHEMA = _obj({
     })},
 })
 
-PATCH_SCHEMA = _obj({'patched_draft': {'type': 'string'}})
-
-
-def _grade_schema(version_ids):
-    return _obj({
-        'winner_version_id': {'type': 'string', 'enum': [str(v) for v in version_ids]},
-        'reason': {'type': 'string'},
-    })
+PATCH_SCHEMA = _obj({
+    'deck': {'type': 'string'},
+    'teaser': {'type': 'string'},
+    'summary': {'type': 'string'},
+    'patched_draft': {'type': 'string'},
+})
 
 
 # --------------------------------------------------------------------------
-# Claude calls (no database access; safe to run in threads)
+# Claude calls (no database access)
 # --------------------------------------------------------------------------
 
 @dataclass
 class Draft:
     version_id: int
     body: str
+    deck: str = ''
+    teaser: str = ''
+    summary: str = ''
 
 
 @dataclass
@@ -176,19 +178,26 @@ class PatchResult:
     version_id: int
     patched_draft: str
     model: str
-
-
-@dataclass
-class DraftOutcome:
-    draft: Draft
-    audit: AuditResult = None
-    patch: PatchResult = None
-    error: str = None
+    deck: str = ''
+    teaser: str = ''
+    summary: str = ''
 
 
 def number_paragraphs(body):
     paragraphs = [p.strip() for p in (body or '').split('\n\n') if p.strip()]
     return '\n\n'.join(f'[P{i}] {p}' for i, p in enumerate(paragraphs))
+
+
+def format_draft(draft):
+    """Deck, teaser, summary and numbered body as one prompt block."""
+    def section(name, text):
+        return f"### {name}\n\n{(text or '').strip() or '(empty)'}"
+    return '\n\n'.join([
+        section('Deck', draft.deck),
+        section('Teaser', draft.teaser),
+        section('Summary', draft.summary),
+        section('Body', number_paragraphs(draft.body)),
+    ])
 
 
 def _call_json(client, model, system, user, schema, effort):
@@ -217,7 +226,7 @@ def _call_json(client, model, system, user, schema, effort):
 def audit_draft(client, model, title, draft, sources_block):
     user = (
         f"## Article title\n\n{title}\n\n"
-        f"## Draft (version {draft.version_id})\n\n{number_paragraphs(draft.body)}\n\n"
+        f"## Draft (version {draft.version_id})\n\n{format_draft(draft)}\n\n"
         f"## Sources\n\n{sources_block}"
     )
     data, used = _call_json(client, model, AUDIT_SYSTEM, user, AUDIT_SCHEMA, effort='high')
@@ -228,61 +237,52 @@ def audit_draft(client, model, title, draft, sources_block):
 def patch_draft(client, model, draft, audit, sources_block):
     if not audit.issues:
         # Nothing to fix; don't spend a call re-typing the article
-        return PatchResult(draft.version_id, draft.body, audit.model)
+        return PatchResult(draft.version_id, draft.body, audit.model,
+                           draft.deck, draft.teaser, draft.summary)
     user = (
-        f"## Draft\n\n{number_paragraphs(draft.body)}\n\n"
+        f"## Draft\n\n{format_draft(draft)}\n\n"
         f"## Fact-check report\n\n{json.dumps(audit.issues, indent=2, ensure_ascii=False)}\n\n"
         f"## Sources\n\n{sources_block}"
     )
     data, used = _call_json(client, model, PATCH_SYSTEM, user, PATCH_SCHEMA, effort='medium')
-    return PatchResult(draft.version_id, data['patched_draft'].strip(), used)
+    return PatchResult(draft.version_id, data['patched_draft'].strip(), used,
+                       _keep_empty(draft.deck, data['deck']),
+                       _keep_empty(draft.teaser, data['teaser']),
+                       _keep_empty(draft.summary, data['summary']))
 
 
-def grade_patches(client, model, title, patches):
-    """Pick one of several patched drafts. Returns (version_id, reason, model)."""
-    versions = '\n\n'.join(
-        f'<version id="{p.version_id}">\n{p.patched_draft}\n</version>' for p in patches
-    )
-    user = f"## Article title\n\n{title}\n\n## Versions\n\n{versions}"
-    data, used = _call_json(client, model, GRADE_SYSTEM, user,
-                            _grade_schema([p.version_id for p in patches]), effort='medium')
-    return int(data['winner_version_id']), data['reason'].strip(), used
-
-
-def _audit_and_patch(client, model, title, draft, sources_block):
-    outcome = DraftOutcome(draft=draft)
-    try:
-        outcome.audit = audit_draft(client, model, title, draft, sources_block)
-        outcome.patch = patch_draft(client, model, draft, outcome.audit, sources_block)
-    except Exception as e:
-        logger.error(f"Audit of version {draft.version_id} failed: {e}", exc_info=True)
-        outcome.error = str(e)
-    return outcome
+def _keep_empty(original, patched):
+    """A field the draft left empty stays empty (the prompt shows it as '(empty)')."""
+    if not (original or '').strip():
+        return original or ''
+    return (patched or '').strip()
 
 
 # --------------------------------------------------------------------------
 # Orchestration (database)
 # --------------------------------------------------------------------------
 
-def drafts_to_audit(content):
-    """The versions an audit covers: the drafts, not earlier final versions."""
-    versions = [v for v in content.versions if (v.content or '').strip()]
+def draft_to_audit(content):
+    """The version an audit covers: the one the editor has selected, else the
+    newest draft (not an earlier final), else the newest version with text."""
+    versions = sorted((v for v in content.versions if (v.content or '').strip()),
+                      key=lambda v: v.id)
+    selected = next((v for v in versions if v.id == content.selected_version_id), None)
+    if selected:
+        return selected
     drafts = [v for v in versions if not v.is_final]
-    return drafts or versions
+    return (drafts or versions or [None])[-1]
 
 
 def run_audit(content, workflow_run, client=None):
-    """Audit, patch and grade an article's drafts; save everything.
-
-    Returns the new final ContentVersion. Raises AuditError if no draft could
-    be audited. Drafts that fail are skipped as long as one succeeds.
-    """
+    """Audit and patch an article's draft; save the audit, the patch and a new
+    final version. Returns the final ContentVersion; raises AuditError."""
     import anthropic
     from app import db
     from app.models import ContentVersion, PatchedVersion, VersionAudit
 
-    versions = drafts_to_audit(content)
-    if not versions:
+    version = draft_to_audit(content)
+    if version is None:
         raise AuditError('This article has no draft text to audit')
 
     if client is None:
@@ -292,75 +292,52 @@ def run_audit(content, workflow_run, client=None):
         client = anthropic.Anthropic(api_key=api_key)
     model = current_app.config.get('AUDIT_MODEL') or DEFAULT_MODEL
 
-    sources = gather_sources(content)
-    sources_block = format_sources(sources)
-    drafts = [Draft(v.id, v.content) for v in versions]
+    sources_block = format_sources(gather_sources(content))
+    draft = Draft(version.id, version.content, version.deck or '',
+                  version.teaser or '', version.summary or '')
 
-    with ThreadPoolExecutor(max_workers=len(drafts)) as pool:
-        outcomes = list(pool.map(
-            lambda d: _audit_and_patch(client, model, content.title, d, sources_block), drafts
-        ))
-
-    for o in outcomes:
-        if o.audit:
-            db.session.add(VersionAudit(
-                workflow_run_id=workflow_run.id,
-                content_id=content.id,
-                version_id=o.draft.version_id,
-                ai_provider='anthropic',
-                ai_model=o.audit.model,
-                overall_risk=o.audit.overall_risk,
-                risk_summary=o.audit.risk_summary or None,
-                original_draft=o.draft.body,
-                issues=o.audit.issues,
-            ))
-        if o.patch:
-            db.session.add(PatchedVersion(
-                workflow_run_id=workflow_run.id,
-                content_id=content.id,
-                version_id=o.draft.version_id,
-                ai_provider='anthropic',
-                ai_model=o.patch.model,
-                patched_draft=o.patch.patched_draft,
-            ))
+    audit = audit_draft(client, model, content.title, draft, sources_block)
+    db.session.add(VersionAudit(
+        workflow_run_id=workflow_run.id,
+        content_id=content.id,
+        version_id=version.id,
+        ai_provider='anthropic',
+        ai_model=audit.model,
+        overall_risk=audit.overall_risk,
+        risk_summary=audit.risk_summary or None,
+        original_draft=draft.body,
+        issues=audit.issues,
+    ))
+    # Keep the audit even if the patch fails, so editors can still read it
     db.session.commit()
 
-    patched = [o.patch for o in outcomes if o.patch]
-    failures = [o for o in outcomes if o.error]
-    if not patched:
-        raise AuditError('Every draft failed to audit: ' + '; '.join(o.error for o in failures))
-
-    reason = None
-    if len(patched) == 1:
-        winner_id = patched[0].version_id
-    else:
-        winner_id, reason, _ = grade_patches(client, model, content.title, patched)
-
-    winner = next(v for v in versions if v.id == winner_id)
-    winning_patch = next(p for p in patched if p.version_id == winner_id)
-
-    notes = winner.notes or ''
-    if reason:
-        notes = (notes + '\n\n' if notes else '') + f'Chosen over {len(patched) - 1} other draft(s): {reason}'
+    patch = patch_draft(client, model, draft, audit, sources_block)
+    db.session.add(PatchedVersion(
+        workflow_run_id=workflow_run.id,
+        content_id=content.id,
+        version_id=version.id,
+        ai_provider='anthropic',
+        ai_model=patch.model,
+        patched_draft=patch.patched_draft,
+    ))
 
     final = ContentVersion(
         content_id=content.id,
-        ai_provider=winner.ai_provider,
-        ai_model=winner.ai_model,
-        deck=winner.deck,
-        teaser=winner.teaser,
-        summary=winner.summary,
-        content=winning_patch.patched_draft,
-        notes=notes or None,
+        ai_provider=version.ai_provider,
+        ai_model=version.ai_model,
+        deck=patch.deck or None,
+        teaser=patch.teaser or None,
+        summary=patch.summary or None,
+        content=patch.patched_draft,
+        notes=version.notes,
         is_final=True,
     )
     db.session.add(final)
     db.session.flush()
     content.selected_version_id = final.id
 
-    message = f'Audited {len(patched)} draft(s); picked version {winner_id}'
-    if failures:
-        message += f'; {len(failures)} failed: ' + '; '.join(o.error for o in failures)
-    workflow_run.message = message
+    n = len(audit.issues)
+    workflow_run.message = (f'Audited version {version.id}: {n} issue(s), '
+                            f'risk {audit.overall_risk}')
     db.session.commit()
     return final

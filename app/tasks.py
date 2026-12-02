@@ -1288,7 +1288,7 @@ def revise_content_version(revision_id):
 
 @celery.task(name='app.tasks.audit_content', time_limit=900, soft_time_limit=840)
 def audit_content(workflow_run_id):
-    """Native "Fact-check and fix": audit, patch and grade an article's drafts.
+    """Native "Fact-check and fix": audit and patch an article's draft.
 
     Replaces the n8n audit workflow. Progress and errors go on the WorkflowRun,
     which the article page already polls.

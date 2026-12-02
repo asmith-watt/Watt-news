@@ -940,7 +940,9 @@ function renderIssue(issue, index) {
                     ${location.quote ? `
                     <div class="mb-2 p-2 bg-gray-50 border-l-4 border-gray-300 rounded">
                         <p class="text-sm text-gray-600 italic">"${escapeHtml(location.quote)}"</p>
-                        ${location.paragraph_index !== undefined ? `
+                        ${issue.field && issue.field !== 'body' ? `
+                        <p class="text-xs text-gray-400 mt-1">${escapeHtml(issue.field.charAt(0).toUpperCase() + issue.field.slice(1))}</p>
+                        ` : location.paragraph_index !== undefined ? `
                         <p class="text-xs text-gray-400 mt-1">Paragraph ${location.paragraph_index + 1}${location.sentence_index !== undefined ? ', Sentence ' + (location.sentence_index + 1) : ''}</p>
                         ` : ''}
                     </div>
