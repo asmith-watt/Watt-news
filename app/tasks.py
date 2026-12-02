@@ -1305,6 +1305,22 @@ def sync_site_topics():
         return {'error': str(e)}
 
 
+def start_audit(content, triggered_by_id=None):
+    """Queue the native fact-check-and-fix for an article; returns the WorkflowRun."""
+    run = WorkflowRun(
+        id=str(uuid.uuid4()),
+        publication_id=content.publication_id,
+        triggered_by_id=triggered_by_id,
+        workflow_type='audit',
+        status='pending',
+        message=f'content_id:{content.id}',
+    )
+    db.session.add(run)
+    db.session.commit()
+    audit_content.delay(run.id)
+    return run
+
+
 def start_article_job(publication, workflow_type, triggered_by_id=None, candidate_ids=(), urls=(),
                       static_source_ids=(), author_profile_id=None, instructions=None):
     """Create a WorkflowRun and queue the native writer for one article."""

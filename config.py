@@ -54,6 +54,8 @@ class Config:
     WRITER_CONCURRENCY = int(os.environ.get('WRITER_CONCURRENCY', 4))
     # Copy check: unquoted runs of this many words matching a source get rewritten
     WRITER_COPY_RUN_WORDS = int(os.environ.get('WRITER_COPY_RUN_WORDS', 10))
+    # Fact-check and fix each on-demand article right after writing it
+    WRITER_AUTO_AUDIT = os.environ.get('WRITER_AUTO_AUDIT', 'true').lower() == 'true'
 
     # Celery Configuration
     _redis_url = os.environ.get('REDIS_URL') or os.environ.get('CELERY_BROKER_URL') or 'redis://localhost:6379/0'

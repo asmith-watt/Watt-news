@@ -1209,26 +1209,15 @@ def trigger_audit(id):
 
 def _trigger_native_audit(content):
     """Queue the native audit task; the page polls the WorkflowRun as before."""
-    from app.tasks import audit_content
+    from app.tasks import start_audit
 
     if not current_app.config.get('ANTHROPIC_API_KEY'):
         return jsonify({'error': 'ANTHROPIC_API_KEY is not configured.'}), 400
 
-    workflow_id = str(uuid.uuid4())
-    db.session.add(WorkflowRun(
-        id=workflow_id,
-        publication_id=content.publication_id,
-        triggered_by_id=current_user.id,
-        workflow_type='audit',
-        status='pending',
-        message=f'content_id:{content.id}',
-    ))
-    db.session.commit()
-
-    audit_content.delay(workflow_id)
+    run = start_audit(content, triggered_by_id=current_user.id)
     return jsonify({
         'success': True,
-        'workflow_id': workflow_id,
+        'workflow_id': run.id,
         'message': 'Audit started'
     })
 

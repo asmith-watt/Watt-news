@@ -700,7 +700,14 @@ def run_candidate_writing(publication, workflow_run, author=None, client=None, l
                 else:
                     content = save_article(publication, candidate, article)
                     summary.written.append(content.id)
-                    tracker.step(a.candidate_id, 'saved', article.title, content_id=content.id)
+                    detail = article.title
+                    if current_app.config.get('WRITER_AUTO_AUDIT', True):
+                        # Batch writers run in parallel threads, so each article's
+                        # first fact-check runs as its own job
+                        from app.tasks import start_audit
+                        start_audit(content)
+                        detail += ' (fact-check queued)'
+                    tracker.step(a.candidate_id, 'saved', detail, content_id=content.id)
             progress()
     except SoftTimeLimitExceeded:
         # Articles saved so far stay saved; the rest go back for the next run
@@ -752,7 +759,9 @@ def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static
     label = labels[0] + (f' (+{len(labels) - 1} more source{"s" if len(labels) > 2 else ""})'
                          if len(labels) > 1 else '')
 
-    tracker = StepTracker('writing', workflow_run)
+    auto_audit = current_app.config.get('WRITER_AUTO_AUDIT', True)
+    # 'article' adds Fact-check and Patch to the step chain the page draws
+    tracker = StepTracker('article' if auto_audit else 'writing', workflow_run)
     tracker.add('article', label, step='sources')
     tracker.set_summary('Writing 1 article')
     tracker.flush(force=True)
@@ -797,7 +806,37 @@ def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static
         tracker.flush(force=True)
         raise
 
-    tracker.step('article', 'saved', article.title, content_id=content.id)
-    tracker.set_summary('Article written')
+    if not auto_audit:
+        tracker.step('article', 'saved', article.title, content_id=content.id)
+        tracker.set_summary('Article written')
+        tracker.flush(force=True)
+        return content
+
+    # First fact-check-and-fix, against the same sources the writer used. The
+    # draft is already saved, so a failure here leaves a usable article.
+    detail = fact_check_new_article(content, workflow_run, client, report, sources)
+    tracker.step('article', 'saved', detail, content_id=content.id)
+    tracker.set_summary('Article written and fact-checked' if not detail.startswith('Draft saved')
+                        else 'Article written; fact-check failed')
     tracker.flush(force=True)
     return content
+
+
+def fact_check_new_article(content, workflow_run, client, report, sources=None):
+    """Run the audit on a just-written article. Returns a one-line result for
+    the tracker; never raises (the draft stands on its own)."""
+    from app import db
+    from app.writing.audit import run_audit
+
+    try:
+        final = run_audit(content, workflow_run, client=client, report=report, sources=sources)
+    except Exception as e:
+        logger.error(f"Auto fact-check of content {content.id} failed: {e}", exc_info=True)
+        db.session.rollback()
+        return f'Draft saved; fact-check failed ({str(e)[:160]}). Run Fact-check and fix on the article.'
+    audit = getattr(final, 'audit_result', None)
+    if audit is None:
+        return 'Fact-checked'
+    n = len(audit.issues)
+    return (f"Fact-checked: {n} issue{'s' if n != 1 else ''} fixed, risk {audit.overall_risk}" if n
+            else f"Fact-checked: no issues, risk {audit.overall_risk}")

@@ -16,6 +16,16 @@ window.RunProgress = (function () {
             ['copy_check', 'Copy check'],
             ['saved', 'Saved'],
         ],
+        // On-demand article with its first fact-check (WRITER_AUTO_AUDIT)
+        article: [
+            ['sources', 'Sources'],
+            ['outline', 'Outline'],
+            ['draft', 'Draft'],
+            ['copy_check', 'Copy check'],
+            ['fact_check', 'Fact-check'],
+            ['patch', 'Patch'],
+            ['saved', 'Saved'],
+        ],
         audit: [
             ['sources', 'Sources'],
             ['audit', 'Fact-check'],

@@ -255,9 +255,15 @@ def draft_to_audit(content):
     return (drafts or versions or [None])[-1]
 
 
-def run_audit(content, workflow_run, client=None):
+def run_audit(content, workflow_run, client=None, report=None, sources=None):
     """Audit and patch an article's draft; save the audit, the patch and a new
-    final version. Returns the final ContentVersion; raises AuditError."""
+    final version. Returns the final ContentVersion; raises AuditError.
+
+    On its own (the "Fact-check and fix" button) it reports its steps on
+    workflow_run. Inside a writing job, pass `report(step, detail)` to report
+    into the writer's tracker instead (steps 'fact_check' and 'patch'), and
+    `sources` to reuse the sources the writer already gathered.
+    """
     from app import db
     from app.models import ContentVersion, PatchedVersion, VersionAudit
 
@@ -269,16 +275,22 @@ def run_audit(content, workflow_run, client=None):
         client = make_client()
     model = current_app.config.get('AUDIT_MODEL') or DEFAULT_MODEL
 
-    tracker = StepTracker('audit', workflow_run)
-    label = f"Version {version.id}" + (f" ({version.ai_model})" if version.ai_model else '')
-    tracker.add(version.id, label, step='sources')
-    tracker.set_summary('Fact-checking the draft')
-    tracker.flush(force=True)
+    tracker = None
+    if report is None:
+        tracker = StepTracker('audit', workflow_run)
+        label = f"Version {version.id}" + (f" ({version.ai_model})" if version.ai_model else '')
+        tracker.add(version.id, label, step='sources')
+        tracker.set_summary('Fact-checking the draft')
+        tracker.flush(force=True)
 
-    sources = gather_sources(content)
+        def report(step, detail=None):
+            tracker.step(version.id, {'fact_check': 'audit'}.get(step, step), detail)
+            tracker.flush()
+
+    if sources is None:
+        sources = gather_sources(content)
     sources_block = format_sources(sources)
-    tracker.step(version.id, 'audit', f"against {len(sources)} source{'s' if len(sources) != 1 else ''}")
-    tracker.flush()
+    report('fact_check', f"against {len(sources)} source{'s' if len(sources) != 1 else ''}")
     draft = Draft(version.id, version.content, version.deck or '',
                   version.teaser or '', version.summary or '')
 
@@ -298,8 +310,7 @@ def run_audit(content, workflow_run, client=None):
     db.session.commit()
 
     n = len(audit.issues)
-    tracker.step(version.id, 'patch', f"fixing {n} issue{'s' if n != 1 else ''}" if n else 'no issues found')
-    tracker.flush()
+    report('patch', f"fixing {n} issue{'s' if n != 1 else ''}" if n else 'no issues found')
     patch = patch_draft(client, model, draft, audit, sources_block)
     db.session.add(PatchedVersion(
         workflow_run_id=workflow_run.id,
@@ -325,6 +336,10 @@ def run_audit(content, workflow_run, client=None):
     db.session.flush()
     content.selected_version_id = final.id
 
+    final.audit_result = audit   # for callers' messages; not a column
+    if tracker is None:
+        db.session.commit()
+        return final
     tracker.step(version.id, 'saved', f'risk {audit.overall_risk}', content_id=content.id)
     tracker.set_summary(f'Audited version {version.id}: {n} issue(s), risk {audit.overall_risk}')
     tracker.flush(force=True)   # commits the final version too
