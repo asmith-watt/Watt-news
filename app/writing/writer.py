@@ -685,6 +685,55 @@ def save_article(publication, candidates, article, extra_sources=()):
 # One article on demand (candidate row, URL box, recipes)
 # --------------------------------------------------------------------------
 
+def load_job_sources(publication, candidate_ids=(), static_source_ids=()):
+    """The publication's candidates and pasted sources for a job, in the
+    order given; ids from other publications are ignored."""
+    from app.models import CandidateArticle, StaticSource
+
+    candidates, statics = [], []
+    if candidate_ids:
+        found = {c.id: c for c in CandidateArticle.query.filter(
+            CandidateArticle.id.in_(list(candidate_ids)),
+            CandidateArticle.publication_id == publication.id)}
+        candidates = [found[i] for i in candidate_ids if i in found]
+    if static_source_ids:
+        found = {s.id: s for s in StaticSource.query.filter(
+            StaticSource.id.in_(list(static_source_ids)),
+            StaticSource.publication_id == publication.id)}
+        statics = [found[i] for i in static_source_ids if i in found]
+    return candidates, statics
+
+
+def job_label(candidates, urls, statics):
+    """"First source (+N more sources)" for the tracker, or '' with none."""
+    labels = [c.title or c.url for c in candidates] + list(urls) + [s.name for s in statics]
+    if not labels:
+        return ''
+    more = len(labels) - 1
+    return labels[0] + (f' (+{more} more source{"s" if more > 1 else ""})' if more else '')
+
+
+def job_progress_kind():
+    # 'article' adds Fact-check and Patch to the step chain the page draws
+    return 'article' if current_app.config.get('WRITER_AUTO_AUDIT', True) else 'writing'
+
+
+def queued_progress(publication, candidate_ids=(), urls=(), static_source_ids=()):
+    """The run's message while it waits for a worker: a step tracker in the
+    'queued' state, so pages show the article (not a bare "Queued") at once."""
+    from app.writing.progress import encode
+    from datetime import datetime
+
+    candidates, statics = load_job_sources(publication, candidate_ids, static_source_ids)
+    return encode({
+        'kind': job_progress_kind(),
+        'started': datetime.utcnow().isoformat() + 'Z',
+        'summary': 'Queued',
+        'items': [{'id': 'article', 'label': job_label(candidates, urls, statics) or 'Article',
+                   'step': 'queued', 'detail': None, 'content_id': None}],
+    })
+
+
 def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static_source_ids=(),
                     author=None, instructions=None, client=None, template_id=None):
     """Write one article from any mix of candidates, URLs and pasted sources.
@@ -693,30 +742,13 @@ def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static
     progress.py). Returns the new NewsContent; raises WritingError when no
     source has any text or a writing step fails.
     """
-    from app.models import CandidateArticle, StaticSource
-
-    candidates = []
-    if candidate_ids:
-        found = {c.id: c for c in CandidateArticle.query.filter(
-            CandidateArticle.id.in_(list(candidate_ids)),
-            CandidateArticle.publication_id == publication.id)}
-        candidates = [found[i] for i in candidate_ids if i in found]
-    statics = []
-    if static_source_ids:
-        found = {s.id: s for s in StaticSource.query.filter(
-            StaticSource.id.in_(list(static_source_ids)),
-            StaticSource.publication_id == publication.id)}
-        statics = [found[i] for i in static_source_ids if i in found]
-
-    labels = ([c.title or c.url for c in candidates] + list(urls) + [s.name for s in statics])
-    if not labels:
+    candidates, statics = load_job_sources(publication, candidate_ids, static_source_ids)
+    label = job_label(candidates, urls, statics)
+    if not label:
         raise WritingError('No sources to write from')
-    label = labels[0] + (f' (+{len(labels) - 1} more source{"s" if len(labels) > 2 else ""})'
-                         if len(labels) > 1 else '')
 
     auto_audit = current_app.config.get('WRITER_AUTO_AUDIT', True)
-    # 'article' adds Fact-check and Patch to the step chain the page draws
-    tracker = StepTracker('article' if auto_audit else 'writing', workflow_run)
+    tracker = StepTracker(job_progress_kind(), workflow_run)
     tracker.add('article', label, step='sources')
     tracker.set_summary('Writing 1 article')
     tracker.flush(force=True)

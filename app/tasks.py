@@ -1203,13 +1203,15 @@ def start_article_job(publication, workflow_type, triggered_by_id=None, candidat
                       static_source_ids=(), author_profile_id=None, instructions=None,
                       template_id=None, finish_base_url=None):
     """Create a WorkflowRun and queue the native writer for one article."""
+    from app.writing.writer import queued_progress
     run = WorkflowRun(
         id=str(uuid.uuid4()),
         publication_id=publication.id,
         triggered_by_id=triggered_by_id,
         workflow_type=workflow_type,
         status='pending',
-        message='Queued',
+        # A step tracker from the start, so the tray never shows a bare run
+        message=queued_progress(publication, candidate_ids, urls, static_source_ids),
     )
     db.session.add(run)
     db.session.commit()

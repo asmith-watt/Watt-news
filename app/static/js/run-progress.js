@@ -51,6 +51,7 @@ window.RunProgress = (function () {
     // Per chain step: 'done' | 'current' | 'failed' | 'todo'
     function stepStates(chain, item) {
         const keys = chain.map(s => s[0]);
+        if (item.step === 'queued') return keys.map(() => 'todo');   // no worker yet
         const ended = item.step === 'failed' || item.step === 'skipped';
         let at = ended ? item.stopped_at : item.step;
         let waiting = false;
@@ -72,7 +73,7 @@ window.RunProgress = (function () {
         if (item.step === 'saved') return 'is-saved';
         if (item.step === 'failed') return 'is-failed';
         if (item.step === 'skipped') return 'is-skipped';
-        if (item.step === 'waiting') return 'is-waiting';
+        if (item.step === 'waiting' || item.step === 'queued') return 'is-waiting';
         return 'is-active';
     }
 
@@ -97,6 +98,7 @@ window.RunProgress = (function () {
             else if (item.step === 'failed') status = 'Failed';
             else if (item.step === 'skipped') status = 'Skipped';
             else if (item.step === 'waiting') status = 'Waiting for a writer';
+            else if (item.step === 'queued') status = 'Queued, waiting for a worker';
             else status = (labels[item.step] || item.step) + '…';
             const detail = item.detail ? ` <span class="cd-prog-detail">· ${esc(item.detail)}</span>` : '';
             const link = (item.content_id && opts.linkFor && item.step === 'saved')

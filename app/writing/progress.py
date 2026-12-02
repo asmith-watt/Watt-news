@@ -17,7 +17,8 @@ Steps, in order, per kind (the UI draws them as a chain):
     article: sources, outline, draft, copy_check, fact_check, patch, saved
              (an on-demand article with its first fact-check)
     audit:   sources, audit, patch, saved
-plus the end states failed and skipped. `detail` says more about the current
+plus queued (created, no worker yet: every step still to come) and the end
+states failed and skipped. `detail` says more about the current
 step, e.g. "rewriting 3 passages".
 
 The tracker is thread-safe: writer threads report steps, and only the main
