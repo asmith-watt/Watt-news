@@ -684,3 +684,28 @@ class NewsletterItem(db.Model):
 @login_manager.user_loader
 def load_user(user_id):
     return User.query.get(int(user_id))
+
+
+class SiteTopic(db.Model):
+    """One topic from a publication website's taxonomy in Mindful CMS.
+
+    Synced daily by app.writing.taxonomy. Topics belong to a website (several
+    publications can share one); a publication reaches its site through its
+    House Content source. `news_count` is how many news posts were filed under
+    the topic in the sync's lookback window, so unused navigation pages
+    (directory, authors, contact) can be left out of suggestions.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    hostname = db.Column(db.String(255), nullable=False, index=True)   # www.feedandgrain.com
+    website_id = db.Column(db.String(32), nullable=False)
+    topic_id = db.Column(db.String(32), nullable=False, unique=True)   # Mindful _id
+    path = db.Column(db.String(512), nullable=False)                   # grain-handling-processing/grain-elevators
+    name = db.Column(db.String(255), nullable=False)
+    parent_name = db.Column(db.String(255))
+    description = db.Column(db.Text)
+    news_count = db.Column(db.Integer, default=0, nullable=False)
+    is_placement = db.Column(db.Boolean, default=False, nullable=False)  # home, latest-news, newsletters
+    synced_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f'<SiteTopic {self.hostname}/{self.path}>'

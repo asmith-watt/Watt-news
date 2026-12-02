@@ -1293,6 +1293,18 @@ def revise_content_version(revision_id):
     return {'status': revision.status}
 
 
+@celery.task(name='app.tasks.sync_site_topics', time_limit=600, soft_time_limit=540)
+def sync_site_topics():
+    """Daily refresh of the publication websites' topic trees from Mindful."""
+    from app.writing.taxonomy import sync_site_topics as sync
+    try:
+        return sync()
+    except Exception as e:
+        logger.error(f"Site topic sync failed: {e}", exc_info=True)
+        db.session.rollback()
+        return {'error': str(e)}
+
+
 def start_native_writing(publication, author_profile_id=None, triggered_by_id=None):
     """Create a candidate-writing WorkflowRun and queue the native writer."""
     run = WorkflowRun(

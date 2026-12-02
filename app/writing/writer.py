@@ -42,12 +42,15 @@ from flask import current_app
 from app.writing.llm import WritingError, call_json, make_client, obj_schema
 from app.writing.originality import DEFAULT_RUN_WORDS, check_fields
 from app.writing.progress import StepTracker
+from app.writing.taxonomy import topic_url, topics_for
 from app.writing.sources import format_sources, source_for_url
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = 'claude-opus-5-5'
 TITLE_MAX_CHARS = 80
+MAX_TOPIC_CHOICES = 80    # most-used site topics offered to the writer
+MAX_TOPICS = 4            # topics kept per article
 ARTICLE_FIELDS = ['title', 'deck', 'teaser', 'summary', 'body']
 
 
@@ -250,6 +253,8 @@ class Assignment:
     story_brief: str        # story metadata without source text, for the writer
     author_block: str       # author voice, or ''
     source_texts: list      # for the copy check
+    topics_block: str = ''  # the site's topics to choose from, or ''
+    topics: dict = field(default_factory=dict)   # path -> {name, url}
 
 
 @dataclass
@@ -265,6 +270,7 @@ class Article:
     model: str = ''
     outline: dict = None
     copy_check: dict = None
+    topics: list = field(default_factory=list)   # [{path, name, url}]
 
 
 def describe_candidate(candidate, include_angle=True):
@@ -297,7 +303,28 @@ def author_block(author):
             f"Write this article in the following style:\n\n{author.style_guide.strip()}")
 
 
-def make_assignment(candidate, sources, author=None):
+def site_topic_choices(publication):
+    """(prompt block, {path: {name, url}}) for the publication's site topics,
+    or ('', {}) when it has no synced website."""
+    rows = topics_for(publication)[:MAX_TOPIC_CHOICES]
+    if not rows:
+        return '', {}
+    lines = []
+    for r in rows:
+        where = f" (in {r.parent_name})" if r.parent_name else ''
+        lines.append(f"- {r.path}: {r.name}{where}, {r.news_count} recent news posts")
+    block = (
+        "## Site topics\n\n"
+        "The publication's website files news under these topics. Each line gives "
+        "the topic's path, its name, and how many news posts were filed under it in "
+        "the last 90 days. In `topics`, pick the two to four an editor would file "
+        "this article under: the most specific topics that fit, plus a broader "
+        "section only if the article spans it. Pick by subject, not popularity.\n\n"
+        + '\n'.join(lines))
+    return block, {r.path: {'name': r.name, 'url': topic_url(r)} for r in rows}
+
+
+def make_assignment(candidate, sources, author=None, topic_choices=('', {})):
     return Assignment(
         candidate_id=candidate.id,
         url=candidate.url,
@@ -310,6 +337,8 @@ def make_assignment(candidate, sources, author=None):
                               if not line.startswith('Source title:')),
         author_block=author_block(author),
         source_texts=[s.text for s in sources if s.text],
+        topics_block=topic_choices[0],
+        topics=topic_choices[1],
     )
 
 
@@ -328,8 +357,16 @@ def write_from_outline(client, model, system, assignment, outline):
     ]
     if assignment.author_block:
         parts.append(assignment.author_block)
+    schema = WRITE_SCHEMA
+    if assignment.topics:
+        parts.append(assignment.topics_block)
+        schema = {**WRITE_SCHEMA,
+                  'properties': {**WRITE_SCHEMA['properties'],
+                                 'topics': {'type': 'array',
+                                            'items': {'type': 'string', 'enum': list(assignment.topics)}}},
+                  'required': WRITE_SCHEMA['required'] + ['topics']}
     parts.append("Write the article from this outline.")
-    data, used = call_json(client, model, system, '\n\n'.join(parts), WRITE_SCHEMA, effort='high')
+    data, used = call_json(client, model, system, '\n\n'.join(parts), schema, effort='high')
     if not data['title'].strip() or not data['body'].strip():
         raise WritingError('The writer returned an empty article')
     return data, used
@@ -386,7 +423,17 @@ def produce_article(client, model, outline_system, write_system, assignment, run
         model=used,
         outline=outline,
         copy_check=copy_check,
+        topics=pick_topics(draft.get('topics') or [], assignment.topics),
     )
+
+
+def pick_topics(paths, choices):
+    """The writer's topic picks that are real choices, deduplicated, capped."""
+    out = []
+    for path in paths:
+        if path in choices and path not in [t['path'] for t in out]:
+            out.append({'path': path, **choices[path]})
+    return out[:MAX_TOPICS]
 
 
 # --------------------------------------------------------------------------
@@ -432,7 +479,8 @@ def save_article(publication, candidate, article):
         keywords=', '.join(article.keywords) or None,
         published_date=date,
         status='staged',
-        extra_data={'outline': article.outline, 'copy_check': article.copy_check},
+        extra_data={'outline': article.outline, 'copy_check': article.copy_check,
+                    'topics': article.topics},
     )
     db.session.add(content)
     db.session.flush()
@@ -533,6 +581,7 @@ def run_candidate_writing(publication, workflow_run, author=None, client=None, l
     run_words = current_app.config.get('WRITER_COPY_RUN_WORDS') or DEFAULT_RUN_WORDS
     outline_system = build_outline_system(publication)
     write_system = build_write_system(publication)
+    topic_choices = site_topic_choices(publication)
 
     # Sources are gathered here, in the app context: Firecrawl and the DB
     assignments = []
@@ -542,7 +591,7 @@ def run_candidate_writing(publication, workflow_run, author=None, client=None, l
             summary.skipped.append((c.id, 'no source text could be retrieved'))
             tracker.step(c.id, 'skipped', 'no source text could be retrieved')
         else:
-            assignments.append(make_assignment(c, [source], author))
+            assignments.append(make_assignment(c, [source], author, topic_choices))
             tracker.step(c.id, 'waiting', 'source: ' + {'candidate': 'page text', 'firecrawl': 'scraped page',
                                                        'snippet': 'snippet only',
                                                        'static_source': 'uploaded text'}.get(source.origin, source.origin))
@@ -590,58 +639,4 @@ def run_candidate_writing(publication, workflow_run, author=None, client=None, l
     tracker.set_summary(summary.short_message())
     tracker.flush(force=True)
     summary.progress = tracker.snapshot()
-    return summary
-
-    def progress():
-        done = len(summary.written) + len(summary.failed) + len(summary.skipped)
-        workflow_run.message = f'Writing {summary.candidates} article(s): {done} done'
-        db.session.commit()
-
-    progress()
-    if client is None:
-        client = make_client()
-    model = current_app.config.get('WRITER_MODEL') or DEFAULT_MODEL
-    run_words = current_app.config.get('WRITER_COPY_RUN_WORDS') or DEFAULT_RUN_WORDS
-    outline_system = build_outline_system(publication)
-    write_system = build_write_system(publication)
-
-    # Sources are gathered here, in the app context: Firecrawl and the DB
-    assignments = []
-    for c in candidates:
-        source = source_for_url(c.url, c)
-        if source.origin == 'unavailable':
-            summary.skipped.append((c.id, 'no source text could be retrieved'))
-            continue
-        assignments.append(make_assignment(c, [source], author))
-    progress()
-
-    workers = max(1, min(current_app.config.get('WRITER_CONCURRENCY', 4), len(assignments) or 1))
-    pool = ThreadPoolExecutor(max_workers=workers)
-    try:
-        futures = {pool.submit(produce_article, client, model, outline_system, write_system,
-                               a, run_words): a
-                   for a in assignments}
-        for future in as_completed(futures):
-            a = futures[future]
-            try:
-                article = future.result()
-            except Exception as e:
-                logger.error(f"Writing candidate {a.candidate_id} failed: {e}", exc_info=True)
-                summary.failed.append((a.candidate_id, str(e)))
-                progress()
-                continue
-            candidate = db.session.get(CandidateArticle, a.candidate_id)
-            if candidate is None or candidate.status == 'processed':
-                # Another run wrote it while this one was working
-                summary.skipped.append((a.candidate_id, 'already written by another run'))
-            else:
-                summary.written.append(save_article(publication, candidate, article).id)
-            progress()
-    except SoftTimeLimitExceeded:
-        # Articles saved so far stay saved; the rest go back for the next run
-        db.session.rollback()
-        summary.timed_out = True
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-
     return summary

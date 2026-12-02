@@ -290,6 +290,19 @@
         </div>
         {% endif %}
 
+        {% set site_topics = (content.extra_data or {}).get('topics') or [] %}
+        {% if site_topics %}
+        <div>
+            <h3>Suggested site topics</h3>
+            <div class="cd-chips">
+                {% for topic in site_topics %}
+                <a class="cd-chip cd-chip--link" href="{{ topic.url }}" target="_blank" rel="noopener"
+                   title="{{ topic.path }}">{{ topic.name }}</a>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
         {% if content.keywords %}
         <div>
             <h3>Keywords</h3>

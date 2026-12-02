@@ -39,6 +39,11 @@ def make_celery(app):
         # explicit "Research / Candidate Discovery" schedule enabled (handled by
         # check_candidate_content_schedules), or when triggered manually via the
         # "Run Research" button.
+        # Publication websites' topic trees (writer suggests topics from them)
+        'sync-site-topics': {
+            'task': 'app.tasks.sync_site_topics',
+            'schedule': crontab(hour=6, minute=15),  # Daily 6:15 AM UTC
+        },
         'generate-weekly-briefings': {
             'task': 'app.tasks.generate_weekly_briefings',
             'schedule': crontab(day_of_week=0, hour=8, minute=0),  # Mondays 8 AM UTC

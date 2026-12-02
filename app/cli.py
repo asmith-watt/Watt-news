@@ -80,6 +80,13 @@ def register_commands(app):
         db.session.commit()
         click.echo(f'Password reset successfully for user "{username}"!')
 
+    @app.cli.command('sync-site-topics')
+    def sync_site_topics_command():
+        """Sync the publication websites' topic trees from Mindful CMS."""
+        from app.writing.taxonomy import sync_site_topics
+        for host, stats in sync_site_topics().items():
+            click.echo(f'{host}: {stats}')
+
     @app.cli.command('test-triage')
     @click.argument('publication_id', type=int)
     @click.option('--save/--no-save', default=False, help='Save triaged items as test candidates')
