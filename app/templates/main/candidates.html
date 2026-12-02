@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "main/_format_select.html" import format_select %}
 
 {% macro sort_header(label, key, default_desc=false) %}
     {%- set is_active = (sort == key) -%}
@@ -666,6 +667,7 @@ function submitSelectionRecipe() {
             candidate_ids: ids,
             author_profile_id: authorEl ? parseInt(authorEl.value) : null,
             override_instructions: document.getElementById('selection-recipe-instructions').value.trim(),
+            article_template_id: (document.getElementById('selection-recipe-format') || {}).value || null,
         }),
     })
     .then(r => r.json())
@@ -724,6 +726,8 @@ function submitCandidateWithAuthor() {
     btn.disabled = true;
     btn.textContent = 'Sending…';
     const body = authorId ? { author_profile_id: authorId } : {};
+    const candidateFormat = document.getElementById('candidate-format');
+    if (candidateFormat && candidateFormat.value) body.article_template_id = parseInt(candidateFormat.value);
 
     const restore = () => {
         btn.disabled = false;
@@ -985,6 +989,7 @@ function bulkUpdateStatus(newStatus, rejectionReason) {
                 </div>
             </div>
             {% endif %}
+            {{ format_select('selection-recipe-format', article_templates) }}
             <div style="margin-top:14px">
                 <label for="selection-recipe-instructions" class="cd-label">Instructions for the writer <span class="cd-muted">(optional)</span></label>
                 <textarea id="selection-recipe-instructions" rows="3" class="cd-textarea"
@@ -1024,6 +1029,7 @@ function bulkUpdateStatus(newStatus, rejectionReason) {
                 <p style="margin:0; color:var(--muted); font-size:13.5px">This publication has no author voices yet, so the article uses the default style.</p>
                 {% endif %}
             </div>
+            {{ format_select('candidate-format', article_templates) }}
         </div>
         <div class="cd-dialog-foot">
             <button onclick="hideCandidateAuthorModal()" class="cd-btn cd-btn--quiet">Cancel</button>

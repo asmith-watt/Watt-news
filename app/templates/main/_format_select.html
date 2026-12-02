@@ -1,0 +1,15 @@
+{# Article format picker for the writing dialogs. Empty value = let the
+   writer pick the best-fitting template (see app/writing/article_templates.py). #}
+{% macro format_select(select_id, templates) %}
+{% if templates %}
+<div style="margin-top:14px">
+    <label for="{{ select_id }}" class="cd-label">Format</label>
+    <select id="{{ select_id }}" class="cd-input">
+        <option value="">Auto: the writer picks the best fit</option>
+        {% for t in templates %}
+        <option value="{{ t.id }}">{{ t.name }}{% if t.length_label() %} ({{ t.length_label() }}){% endif %}</option>
+        {% endfor %}
+    </select>
+</div>
+{% endif %}
+{% endmacro %}

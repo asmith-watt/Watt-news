@@ -89,12 +89,15 @@ def dashboard():
         page=page, per_page=current_app.config['ITEMS_PER_PAGE'], error_out=False
     )
 
+    from app.writing.article_templates import active_templates
+    article_templates = active_templates(current_publication) if current_publication else []
+
     return render_template('main/dashboard.html', title='Dashboard', content=content, status=status,
                            sort=sort, direction=direction,
                            publications=publications, current_publication=current_publication,
                            briefing=briefing, author_profiles=author_profiles,
                            recipe_candidates_list=recipe_candidates_list, recipes=recipes,
-                           static_sources=static_sources)
+                           static_sources=static_sources, article_templates=article_templates)
 
 
 @bp.route('/dashboard/regenerate-briefing', methods=['POST'])
@@ -593,127 +596,6 @@ def update_status(id):
     return jsonify({'success': True, 'status': content.status})
 
 
-@bp.route('/publication/<int:id>/trigger-content-workflow', methods=['POST'])
-@login_required
-def trigger_content_workflow(id):
-    publication = Publication.query.get_or_404(id)
-
-    # Check access
-    if not current_user.has_role('admin') and not current_user.has_publication_access(id):
-        flash('Access denied', 'error')
-        return redirect(url_for('main.dashboard'))
-
-    workflow_url = current_app.config.get('N8N_CONTENT_WORKFLOW_URL')
-    if not workflow_url:
-        flash('Content workflow URL is not configured. Set N8N_CONTENT_WORKFLOW_URL environment variable.', 'error')
-        return redirect(url_for('main.dashboard', publication_id=id))
-
-    # Create workflow run record
-    workflow_id = str(uuid.uuid4())
-    workflow_run = WorkflowRun(
-        id=workflow_id,
-        publication_id=publication.id,
-        triggered_by_id=current_user.id,
-        workflow_type='content_generation',
-        status='pending'
-    )
-    db.session.add(workflow_run)
-    db.session.commit()
-
-    try:
-        # Fire-and-forget: use a very short timeout just to send the request
-        requests.get(
-            workflow_url,
-            params={
-                'publication_id': publication.id,
-                'workflow_id': workflow_id
-            },
-            timeout=0.5
-        )
-    except requests.exceptions.Timeout:
-        # Expected - we're not waiting for a response
-        pass
-    except requests.exceptions.RequestException as e:
-        workflow_run.status = 'failed'
-        workflow_run.message = str(e)
-        db.session.commit()
-        flash(f'Failed to trigger workflow: {str(e)}', 'error')
-        return redirect(url_for('main.dashboard', publication_id=id))
-
-    # Update status to running
-    workflow_run.status = 'running'
-    db.session.commit()
-
-    return redirect(url_for('main.dashboard', publication_id=id, workflow_id=workflow_id))
-
-
-@bp.route('/publication/<int:id>/trigger-candidate-content-workflow', methods=['POST'])
-@login_required
-def trigger_candidate_content_workflow(id):
-    publication = Publication.query.get_or_404(id)
-
-    if not current_user.has_role('admin') and not current_user.has_publication_access(id):
-        flash('Access denied', 'error')
-        return redirect(url_for('main.dashboard'))
-
-    if current_app.config.get('WRITER_ENGINE') == 'native':
-        from app.tasks import start_native_writing
-        run = start_native_writing(publication,
-                                   author_profile_id=request.form.get('author_profile_id', type=int),
-                                   triggered_by_id=current_user.id)
-        return redirect(url_for('main.dashboard', publication_id=id, workflow_id=run.id,
-                                workflow_type='candidate_content_generation'))
-
-    workflow_url = current_app.config.get('N8N_CANDIDATE_CONTENT_WORKFLOW_URL')
-    if not workflow_url:
-        flash('Candidate content workflow URL is not configured. Set N8N_CANDIDATE_CONTENT_WORKFLOW_URL environment variable.', 'error')
-        return redirect(url_for('main.dashboard', publication_id=id))
-
-    workflow_id = str(uuid.uuid4())
-    workflow_run = WorkflowRun(
-        id=workflow_id,
-        publication_id=publication.id,
-        triggered_by_id=current_user.id,
-        workflow_type='candidate_content_generation',
-        status='pending'
-    )
-    db.session.add(workflow_run)
-    db.session.commit()
-
-    # Build payload with optional author style guide
-    payload = {
-        'publication_id': publication.id,
-        'workflow_id': workflow_id,
-    }
-    author_profile_id = request.form.get('author_profile_id', type=int)
-    if author_profile_id:
-        author = AuthorProfile.query.get(author_profile_id)
-        if author and author.style_guide:
-            payload['author_name'] = author.name
-            payload['author_style_guide'] = author.style_guide
-
-    try:
-        requests.post(
-            workflow_url,
-            json=payload,
-            headers={'Content-Type': 'application/json'},
-            timeout=5
-        )
-    except requests.exceptions.Timeout:
-        pass
-    except requests.exceptions.RequestException as e:
-        workflow_run.status = 'failed'
-        workflow_run.message = str(e)
-        db.session.commit()
-        flash(f'Failed to trigger workflow: {str(e)}', 'error')
-        return redirect(url_for('main.dashboard', publication_id=id))
-
-    workflow_run.status = 'running'
-    db.session.commit()
-
-    return redirect(url_for('main.dashboard', publication_id=id, workflow_id=workflow_id, workflow_type='candidate_content_generation'))
-
-
 def _trigger_recipe_workflow(recipe):
     """Create a WorkflowRun and fire the recipe workflow at n8n.
 
@@ -728,6 +610,7 @@ def _trigger_recipe_workflow(recipe):
             static_source_ids=[s.id for s in recipe.static_sources],
             author_profile_id=recipe.author_profile_id,
             instructions=recipe.override_instructions,
+            template_id=recipe.article_template_id,
         )
         recipe.last_run_at = datetime.utcnow()
         recipe.last_workflow_run_id = run.id
@@ -812,6 +695,8 @@ def create_content_recipe(id):
     static_source_ids = data.get('static_source_ids') or []
     author_profile_id = data.get('author_profile_id')
     override_instructions = (data.get('override_instructions') or '').strip() or None
+    from app.writing.article_templates import get_template
+    template = get_template(publication, data.get('article_template_id'))
 
     if not name:
         return jsonify({'error': 'Recipe name is required'}), 400
@@ -842,6 +727,7 @@ def create_content_recipe(id):
         name=name,
         author_profile_id=author.id if author else None,
         override_instructions=override_instructions,
+        article_template_id=template.id if template else None,
         created_by_id=current_user.id,
     )
     recipe.candidates = candidates
@@ -986,7 +872,8 @@ def submit_url_workflow(id):
         from app.tasks import start_article_job
         run = start_article_job(publication, 'submit_url', triggered_by_id=current_user.id,
                                 urls=[source_url],
-                                author_profile_id=request.form.get('author_profile_id', type=int))
+                                author_profile_id=request.form.get('author_profile_id', type=int),
+                                template_id=request.form.get('article_template_id', type=int))
         return redirect(url_for('main.dashboard', publication_id=id, workflow_id=run.id,
                                 workflow_type='submit_url'))
 
@@ -1336,12 +1223,15 @@ def candidates():
             publication_id=publication_id, is_active=True
         ).order_by(AuthorProfile.is_default.desc(), AuthorProfile.name).all()
 
+    from app.writing.article_templates import active_templates
+    article_templates = active_templates(current_publication) if current_publication else []
+
     return render_template('main/candidates.html', title='Candidate Articles',
                            candidates=candidates_page, status=status, min_score=min_score,
                            coverage=coverage, coverage_filters=COVERAGE_FILTERS,
                            sort=sort, direction=direction,
                            publications=publications, current_publication=current_publication,
-                           author_profiles=author_profiles)
+                           author_profiles=author_profiles, article_templates=article_templates)
 
 
 @bp.route('/publication/<int:id>/trigger-research', methods=['POST'])
@@ -1400,7 +1290,7 @@ def writing_runs(id):
     now = datetime.utcnow()
     runs = WorkflowRun.query.filter(
         WorkflowRun.publication_id == id,
-        WorkflowRun.workflow_type.in_(['submit_url', 'content_recipe', 'candidate_content_generation']),
+        WorkflowRun.workflow_type.in_(['submit_url', 'content_recipe']),
         WorkflowRun.created_at >= now - timedelta(hours=3),
     ).order_by(WorkflowRun.created_at.desc()).limit(20).all()
 
@@ -1517,7 +1407,8 @@ def create_article_from_candidate(id):
         data = request.get_json(silent=True) or {}
         run = start_article_job(candidate.publication, 'submit_url', triggered_by_id=current_user.id,
                                 candidate_ids=[candidate.id],
-                                author_profile_id=data.get('author_profile_id'))
+                                author_profile_id=data.get('author_profile_id'),
+                                template_id=data.get('article_template_id'))
         return jsonify({'success': True, 'workflow_id': run.id, 'native': True})
 
     workflow_url = current_app.config.get('N8N_SUBMIT_URL_WORKFLOW_URL')

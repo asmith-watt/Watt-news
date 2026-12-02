@@ -26,10 +26,6 @@ def make_celery(app):
 
     # Configure beat schedule for periodic tasks
     celery.conf.beat_schedule = {
-        'check-publication-schedules': {
-            'task': 'app.tasks.check_publication_schedules',
-            'schedule': 60.0,  # Every 60 seconds
-        },
         'check-candidate-content-schedules': {
             'task': 'app.tasks.check_candidate_content_schedules',
             'schedule': 60.0,  # Every 60 seconds

@@ -42,167 +42,6 @@ def _research_log(publication_id, phase, level, message, source_id=None, url=Non
         logger.warning(f"Failed to write research log: {e}")
 
 
-@celery.task(name='app.tasks.trigger_scheduled_content_workflow')
-def trigger_scheduled_content_workflow(publication_id):
-    """
-    Trigger the candidate content generation workflow for a publication.
-    Called by the scheduler. Uses the same n8n candidate workflow as the
-    dashboard "Generate Content from Candidates" button.
-    """
-    publication = Publication.query.get(publication_id)
-    if not publication:
-        return {'error': f'Publication {publication_id} not found'}
-
-    if not publication.is_active:
-        return {'error': f'Publication {publication_id} is not active'}
-
-    if current_app.config.get('WRITER_ENGINE') == 'native':
-        default_author = AuthorProfile.query.filter_by(
-            publication_id=publication.id, is_default=True, is_active=True
-        ).first()
-        run = start_native_writing(publication, author_profile_id=default_author.id if default_author else None)
-        return {'success': True, 'workflow_id': run.id, 'publication_id': publication_id}
-
-    workflow_url = current_app.config.get('N8N_CANDIDATE_CONTENT_WORKFLOW_URL')
-    if not workflow_url:
-        return {'error': 'N8N_CANDIDATE_CONTENT_WORKFLOW_URL not configured'}
-
-    # Create workflow run record (triggered_by_id=None for system-triggered)
-    workflow_id = str(uuid.uuid4())
-    workflow_run = WorkflowRun(
-        id=workflow_id,
-        publication_id=publication.id,
-        triggered_by_id=None,  # System-triggered (scheduled)
-        workflow_type='candidate_content_generation',
-        status='pending'
-    )
-    db.session.add(workflow_run)
-    db.session.commit()
-
-    # Include default author style guide if available
-    payload = {
-        'publication_id': publication.id,
-        'workflow_id': workflow_id,
-    }
-    default_author = AuthorProfile.query.filter_by(
-        publication_id=publication.id, is_default=True, is_active=True
-    ).first()
-    if default_author and default_author.style_guide:
-        payload['author_name'] = default_author.name
-        payload['author_style_guide'] = default_author.style_guide
-
-    try:
-        requests.post(
-            workflow_url,
-            json=payload,
-            headers={'Content-Type': 'application/json'},
-            timeout=5
-        )
-        workflow_run.status = 'running'
-        db.session.commit()
-
-        result = {
-            'success': True,
-            'workflow_id': workflow_id,
-            'publication_id': publication_id
-        }
-        _notify_safe(publication, 'candidate_content_generation', result)
-        return result
-
-    except requests.exceptions.RequestException as e:
-        workflow_run.status = 'failed'
-        workflow_run.message = str(e)
-        db.session.commit()
-        result = {'error': str(e), 'workflow_id': workflow_id}
-        _notify_safe(publication, 'candidate_content_generation', result)
-        return result
-
-
-@celery.task(name='app.tasks.check_publication_schedules')
-def check_publication_schedules():
-    """
-    Check if any publications are due for scheduled content generation.
-e
-    This generates drafted articles from ALREADY-SELECTED candidates (via the
-    n8n candidate content workflow). It does not discover new candidates --
-    that is handled by ``check_candidate_content_schedules``.
-    Runs every minute via Celery Beat.
-    """
-    now = datetime.utcnow()
-
-    # Find publications that are:
-    # - schedule_enabled = True
-    # - is_active = True
-    # - next_scheduled_run <= now
-    due_publications = Publication.query.filter(
-        Publication.schedule_enabled == True,
-        Publication.is_active == True,
-        Publication.next_scheduled_run <= now
-    ).all()
-
-    triggered_count = 0
-    for publication in due_publications:
-        # Trigger the workflow
-        trigger_scheduled_content_workflow.delay(publication.id)
-
-        # Update scheduling timestamps
-        publication.last_scheduled_run = now
-        publication.next_scheduled_run = calculate_next_run(publication)
-        triggered_count += 1
-
-    if triggered_count > 0:
-        db.session.commit()
-
-    return {
-        'checked_at': now.isoformat(),
-        'triggered_count': triggered_count
-    }
-
-
-def calculate_next_run(publication):
-    """
-    Calculate the next scheduled run time for a publication.
-    """
-    if not publication.schedule_time:
-        return None
-
-    now = datetime.utcnow()
-
-    # Parse schedule time (HH:MM format)
-    try:
-        hour, minute = map(int, publication.schedule_time.split(':'))
-    except (ValueError, AttributeError):
-        return None
-
-    if publication.schedule_frequency == 'daily':
-        # Next occurrence at the specified time
-        next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if next_run <= now:
-            next_run += timedelta(days=1)
-        return next_run
-
-    elif publication.schedule_frequency == 'weekly':
-        # Next occurrence on the specified day at the specified time
-        target_day = publication.schedule_day_of_week or 0  # Default to Monday
-        current_day = now.weekday()
-
-        # Calculate days until target day
-        days_ahead = target_day - current_day
-        if days_ahead < 0:
-            days_ahead += 7
-
-        next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        next_run += timedelta(days=days_ahead)
-
-        # If it's the target day but the time has passed, move to next week
-        if days_ahead == 0 and next_run <= now:
-            next_run += timedelta(days=7)
-
-        return next_run
-
-    return None
-
-
 def calculate_next_candidate_run(publication):
     """Calculate the next candidate content generation run time."""
     if not publication.candidate_schedule_time:
@@ -268,8 +107,8 @@ def check_candidate_content_schedules():
 
     Despite the legacy ``candidate_schedule_*`` field names, this drives the
     native research pipeline that scrapes sources to discover NEW candidate
-    articles -- it does not generate content. Content generation from selected
-    candidates is handled by ``check_publication_schedules``.
+    articles -- it does not generate content. Articles are written on demand
+    (candidate rows, the dashboard URL box, recipes); see ``write_article_job``.
     """
     now = datetime.utcnow()
 
@@ -1322,7 +1161,8 @@ def start_audit(content, triggered_by_id=None):
 
 
 def start_article_job(publication, workflow_type, triggered_by_id=None, candidate_ids=(), urls=(),
-                      static_source_ids=(), author_profile_id=None, instructions=None):
+                      static_source_ids=(), author_profile_id=None, instructions=None,
+                      template_id=None):
     """Create a WorkflowRun and queue the native writer for one article."""
     run = WorkflowRun(
         id=str(uuid.uuid4()),
@@ -1340,6 +1180,7 @@ def start_article_job(publication, workflow_type, triggered_by_id=None, candidat
         'static_source_ids': list(static_source_ids),
         'author_profile_id': author_profile_id,
         'instructions': instructions,
+        'template_id': template_id,   # None: the writer picks the format
     })
     return run
 
@@ -1368,6 +1209,7 @@ def write_article_job(workflow_run_id, spec):
             static_source_ids=spec.get('static_source_ids') or [],
             author=author,
             instructions=spec.get('instructions'),
+            template_id=spec.get('template_id'),
         )
         run.status = 'completed'
         result = {'status': 'completed', 'content_id': content.id}
@@ -1387,70 +1229,6 @@ def write_article_job(workflow_run_id, spec):
         result = {'status': 'failed', 'error': str(e)}
     run.completed_at = datetime.utcnow()
     db.session.commit()
-    return result
-
-
-def start_native_writing(publication, author_profile_id=None, triggered_by_id=None):
-    """Create a candidate-writing WorkflowRun and queue the native writer."""
-    run = WorkflowRun(
-        id=str(uuid.uuid4()),
-        publication_id=publication.id,
-        triggered_by_id=triggered_by_id,
-        workflow_type='candidate_content_generation',
-        status='pending',
-        message='Queued',
-    )
-    db.session.add(run)
-    db.session.commit()
-    write_candidate_content.delay(run.id, author_profile_id)
-    return run
-
-
-@celery.task(name='app.tasks.write_candidate_content', time_limit=1800, soft_time_limit=1740)
-def write_candidate_content(workflow_run_id, author_profile_id=None):
-    """Native candidate writing: an article per selected candidate.
-
-    Replaces the n8n candidate content workflow. Progress goes on the
-    WorkflowRun, which the dashboard polls. Scheduled runs (no user) email
-    the publication's notification list when done, as n8n runs did on start.
-    """
-    from app.writing.writer import run_candidate_writing
-
-    run = WorkflowRun.query.get(workflow_run_id)
-    if not run:
-        logger.error(f"Writing workflow run {workflow_run_id} not found")
-        return {'error': 'workflow run not found'}
-    publication = run.publication
-    author = AuthorProfile.query.get(author_profile_id) if author_profile_id else None
-
-    run.status = 'running'
-    db.session.commit()
-
-    errors = []
-    try:
-        summary = run_candidate_writing(publication, run, author=author)
-        from app.writing.progress import encode
-        run.status = 'failed' if summary.candidates and not summary.written else 'completed'
-        run.message = encode(summary.progress) if summary.progress else summary.message()
-        result = {
-            'success': run.status == 'completed',
-            'candidates': summary.candidates,
-            'articles_written': len(summary.written),
-            'failed': len(summary.failed),
-            'skipped': len(summary.skipped),
-        }
-        errors = [f'Candidate {c}: {e}' for c, e in summary.failed]
-    except Exception as e:
-        logger.error(f"Writing for publication {publication.id} failed: {e}", exc_info=True)
-        db.session.rollback()
-        run.status = 'failed'
-        run.message = str(e)
-        result = {'error': str(e)}
-
-    run.completed_at = datetime.utcnow()
-    db.session.commit()
-    if run.triggered_by_id is None:
-        _notify_safe(publication, 'candidate_content_generation', result, errors)
     return result
 
 

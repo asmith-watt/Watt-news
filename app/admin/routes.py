@@ -7,10 +7,10 @@ import secrets
 import requests
 from sqlalchemy import func, case
 from app import db
-from app.models import Publication, NewsSource, User, Role, NewsletterTemplate, CandidateArticle, ResearchLog, AuthorProfile, SourceAudit
+from app.models import Publication, NewsSource, User, Role, NewsletterTemplate, CandidateArticle, ResearchLog, AuthorProfile, SourceAudit, ArticleTemplate
 from app.admin import bp
-from app.admin.forms import PublicationForm, NewsSourceForm, UserForm, NewsletterTemplateForm, AuthorProfileForm
-from app.tasks import calculate_next_run, calculate_next_candidate_run
+from app.admin.forms import PublicationForm, NewsSourceForm, UserForm, NewsletterTemplateForm, AuthorProfileForm, ArticleTemplateForm
+from app.tasks import calculate_next_candidate_run
 from app.sponsy import fetch_placements, fetch_ad_blocks
 from app.research.scrapers import _FEED_CACHE_KEY
 
@@ -57,6 +57,7 @@ def new_publication():
             industry_description=form.industry_description.data,
             reader_personas=form.reader_personas.data,
             reader_pain_points=form.reader_pain_points.data,
+            style_guide=form.style_guide.data or None,
             access_api_key=form.access_api_key.data,
             cms_url=form.cms_url.data,
             cms_api_key=form.cms_api_key.data,
@@ -70,21 +71,12 @@ def new_publication():
             notification_emails=form.notification_emails.data or None,
             # Research fields
             require_candidate_review=form.require_candidate_review.data,
-            # Scheduling fields
-            schedule_enabled=form.schedule_enabled.data,
-            schedule_frequency=form.schedule_frequency.data or None,
-            schedule_time=form.schedule_time.data or None,
-            schedule_day_of_week=int(form.schedule_day_of_week.data) if form.schedule_day_of_week.data else None,
             # Candidate content generation scheduling
             candidate_schedule_enabled=form.candidate_schedule_enabled.data,
             candidate_schedule_frequency=form.candidate_schedule_frequency.data or None,
             candidate_schedule_time=form.candidate_schedule_time.data or None,
             candidate_schedule_day_of_week=int(form.candidate_schedule_day_of_week.data) if form.candidate_schedule_day_of_week.data else None
         )
-
-        # Calculate next scheduled run if scheduling is enabled
-        if publication.schedule_enabled and publication.schedule_frequency and publication.schedule_time:
-            publication.next_scheduled_run = calculate_next_run(publication)
 
         if publication.candidate_schedule_enabled and publication.candidate_schedule_frequency and publication.candidate_schedule_time:
             publication.next_candidate_schedule_run = calculate_next_candidate_run(publication)
@@ -105,8 +97,6 @@ def edit_publication(id):
 
     # Pre-populate day_of_week fields as strings for SelectField
     if request.method == 'GET':
-        if publication.schedule_day_of_week is not None:
-            form.schedule_day_of_week.data = str(publication.schedule_day_of_week)
         if publication.candidate_schedule_day_of_week is not None:
             form.candidate_schedule_day_of_week.data = str(publication.candidate_schedule_day_of_week)
 
@@ -116,6 +106,7 @@ def edit_publication(id):
         publication.industry_description = form.industry_description.data
         publication.reader_personas = form.reader_personas.data
         publication.reader_pain_points = form.reader_pain_points.data
+        publication.style_guide = form.style_guide.data or None
         publication.access_api_key = form.access_api_key.data
         publication.cms_url = form.cms_url.data
         publication.cms_api_key = form.cms_api_key.data
@@ -132,23 +123,11 @@ def edit_publication(id):
         # Research fields
         publication.require_candidate_review = form.require_candidate_review.data
 
-        # Scheduling fields
-        publication.schedule_enabled = form.schedule_enabled.data
-        publication.schedule_frequency = form.schedule_frequency.data or None
-        publication.schedule_time = form.schedule_time.data or None
-        publication.schedule_day_of_week = int(form.schedule_day_of_week.data) if form.schedule_day_of_week.data else None
-
         # Candidate content generation scheduling
         publication.candidate_schedule_enabled = form.candidate_schedule_enabled.data
         publication.candidate_schedule_frequency = form.candidate_schedule_frequency.data or None
         publication.candidate_schedule_time = form.candidate_schedule_time.data or None
         publication.candidate_schedule_day_of_week = int(form.candidate_schedule_day_of_week.data) if form.candidate_schedule_day_of_week.data else None
-
-        # Calculate next scheduled run if scheduling is enabled
-        if publication.schedule_enabled and publication.schedule_frequency and publication.schedule_time:
-            publication.next_scheduled_run = calculate_next_run(publication)
-        else:
-            publication.next_scheduled_run = None
 
         if publication.candidate_schedule_enabled and publication.candidate_schedule_frequency and publication.candidate_schedule_time:
             publication.next_candidate_schedule_run = calculate_next_candidate_run(publication)
@@ -597,6 +576,81 @@ def _apply_source_action(pub_id, action_type, params):
 
 # Author Profile CRUD
 
+# Article templates (formats the writer follows; see app/writing/article_templates.py)
+
+@bp.route('/publications/<int:pub_id>/templates')
+@login_required
+@admin_required
+def article_templates(pub_id):
+    publication = Publication.query.get_or_404(pub_id)
+    templates = (ArticleTemplate.query.filter_by(publication_id=pub_id)
+                 .order_by(ArticleTemplate.sort_order, ArticleTemplate.name).all())
+    return render_template('admin/article_templates.html', title='Article Templates',
+                           publication=publication, templates=templates)
+
+
+def _save_article_template(form, template, pub_id):
+    if form.is_default.data:
+        ArticleTemplate.query.filter(ArticleTemplate.publication_id == pub_id,
+                                     ArticleTemplate.id != (template.id or 0)).update({'is_default': False})
+    template.name = form.name.data.strip()
+    template.use_when = form.use_when.data or None
+    template.structure = form.structure.data or None
+    template.examples = form.examples.data or None
+    template.min_words = form.min_words.data or None
+    template.max_words = form.max_words.data or None
+    template.subheads = form.subheads.data
+    template.attribution = form.attribution.data or 'said'
+    template.sort_order = form.sort_order.data or 0
+    template.is_default = form.is_default.data
+    template.is_active = form.is_active.data
+
+
+@bp.route('/publications/<int:pub_id>/templates/new', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def new_article_template(pub_id):
+    publication = Publication.query.get_or_404(pub_id)
+    form = ArticleTemplateForm()
+    if form.validate_on_submit():
+        template = ArticleTemplate(publication_id=pub_id)
+        _save_article_template(form, template, pub_id)
+        db.session.add(template)
+        db.session.commit()
+        flash(f'Template "{template.name}" created.', 'success')
+        return redirect(url_for('admin.article_templates', pub_id=pub_id))
+    return render_template('admin/article_template_form.html', title='New Article Template',
+                           form=form, publication=publication, template=None)
+
+
+@bp.route('/publications/<int:pub_id>/templates/<int:id>/edit', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def edit_article_template(pub_id, id):
+    publication = Publication.query.get_or_404(pub_id)
+    template = ArticleTemplate.query.filter_by(id=id, publication_id=pub_id).first_or_404()
+    form = ArticleTemplateForm(obj=template)
+    if form.validate_on_submit():
+        _save_article_template(form, template, pub_id)
+        db.session.commit()
+        flash(f'Template "{template.name}" saved.', 'success')
+        return redirect(url_for('admin.article_templates', pub_id=pub_id))
+    return render_template('admin/article_template_form.html', title='Edit Article Template',
+                           form=form, publication=publication, template=template)
+
+
+@bp.route('/publications/<int:pub_id>/templates/<int:id>/delete', methods=['POST'])
+@login_required
+@admin_required
+def delete_article_template(pub_id, id):
+    template = ArticleTemplate.query.filter_by(id=id, publication_id=pub_id).first_or_404()
+    name = template.name
+    db.session.delete(template)
+    db.session.commit()
+    flash(f'Template "{name}" deleted.', 'success')
+    return redirect(url_for('admin.article_templates', pub_id=pub_id))
+
+
 @bp.route('/publications/<int:pub_id>/authors')
 @login_required
 @admin_required
@@ -841,35 +895,6 @@ def delete_user(id):
     db.session.commit()
     flash('User deleted successfully!', 'success')
     return redirect(url_for('admin.users'))
-
-
-@bp.route('/publications/<int:id>/trigger-content-workflow', methods=['POST'])
-@login_required
-@admin_required
-def trigger_content_workflow(id):
-    publication = Publication.query.get_or_404(id)
-
-    workflow_url = current_app.config.get('N8N_CONTENT_WORKFLOW_URL')
-    if not workflow_url:
-        flash('Content workflow URL is not configured. Set N8N_CONTENT_WORKFLOW_URL environment variable.', 'error')
-        return redirect(url_for('admin.publications'))
-
-    try:
-        # Fire-and-forget: use a very short timeout just to send the request
-        requests.get(
-            workflow_url,
-            params={'publication_id': publication.id},
-            timeout=0.5
-        )
-    except requests.exceptions.Timeout:
-        # Expected - we're not waiting for a response
-        pass
-    except requests.exceptions.RequestException as e:
-        flash(f'Failed to trigger workflow: {str(e)}', 'error')
-        return redirect(url_for('admin.publications'))
-
-    flash(f'Content generation workflow triggered for {publication.name}!', 'success')
-    return redirect(url_for('admin.publications'))
 
 
 @bp.route('/publications/<int:id>/trigger-research', methods=['POST'])

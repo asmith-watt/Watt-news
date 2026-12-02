@@ -301,6 +301,15 @@
         </div>
         {% endif %}
 
+        {% set article_format = (content.extra_data or {}).get('template') %}
+        {% if article_format %}
+        <div>
+            <h3>Article format</h3>
+            <p style="margin:0;font-size:13.5px">{{ article_format.name }}{% if article_format.auto %} <span class="cd-muted">(picked by the writer)</span>{% endif %}</p>
+            {% if article_format.reason %}<p class="cd-muted" style="margin:4px 0 0;font-size:12.5px">{{ article_format.reason }}</p>{% endif %}
+        </div>
+        {% endif %}
+
         {% set site_topics = (content.extra_data or {}).get('topics') or [] %}
         {% if site_topics %}
         <div>
@@ -976,18 +985,31 @@ function getRiskBadgeClass(risk) {
     }
 }
 
+// Style issues (house style, puffery, format, AI tics) vs. factual ones;
+// the risk rating reflects factual issues only (app/writing/audit.py)
+const STYLE_CATEGORIES = new Set(['ai_style', 'house_style', 'puffery', 'format']);
+const ISSUE_CATEGORY_LABELS = {
+    unsupported_claim: 'Unsupported claim', numeric_or_date_error: 'Number or date',
+    missing_attribution: 'Missing attribution', overstated_claim: 'Overstated claim',
+    contradiction: 'Contradiction', vague_quantity: 'Vague quantity', ai_style: 'AI writing tic',
+    house_style: 'House style', puffery: 'Puffery', format: 'Article format',
+};
+
 function renderIssue(issue, index) {
     const location = issue.location || {};
     const evidence = issue.evidence || {};
     const fix = issue.recommended_fix || {};
+    const isStyle = STYLE_CATEGORIES.has(issue.category);
+    const categoryLabel = ISSUE_CATEGORY_LABELS[issue.category] || '';
 
     return `
         <div class="p-4 bg-white">
             <div class="flex items-start space-x-3">
-                <span class="flex-shrink-0 w-6 h-6 flex items-center justify-center bg-red-100 text-red-600 rounded-full text-sm font-medium">
+                <span class="flex-shrink-0 w-6 h-6 flex items-center justify-center ${isStyle ? 'bg-gray-100 text-gray-500' : 'bg-red-100 text-red-600'} rounded-full text-sm font-medium">
                     ${index + 1}
                 </span>
                 <div class="flex-1 min-w-0">
+                    ${categoryLabel ? `<p class="text-xs text-gray-500 mb-1"><span class="font-medium">${isStyle ? 'Style' : 'Fact'}</span> · ${escapeHtml(categoryLabel)}</p>` : ''}
                     ${location.quote ? `
                     <div class="mb-2 p-2 bg-gray-50 border-l-4 border-gray-300 rounded">
                         <p class="text-sm text-gray-600 italic">"${escapeHtml(location.quote)}"</p>

@@ -17,18 +17,16 @@ Publication (single tenant)
 
 **Deployment:** Heroku (Procfile: web, worker, clock, release). DB is on AWS RDS.
 
-## How n8n Fits In
+## Writing Pipeline (`app/writing/`)
 
-Flask handles research, scheduling, data management, and UI. Content generation is delegated to n8n workflows via fire-and-forget HTTP triggers. n8n calls back into the Flask API when done.
+Articles are written on demand, natively in Flask (production sets `WRITER_ENGINE=native` and `AUDIT_ENGINE=native`; `n8n` falls back to the old workflows):
 
-**5 n8n Workflows:**
-1. **Content Generation** — fetches candidates, generates articles via LLMs, POSTs results to `/api/news`
-2. **Candidate Content Generation** — converts selected candidates into articles
-3. **Image Generation** — generates featured images, calls back to `/api/workflow/<id>/image-complete`
-4. **Audit** — audits article versions, patches issues, calls back to `/api/version-audit` and `/api/patched-version`
-5. **Submit URL** — processes a single URL through the content pipeline
+- **Entry points:** a candidate row's Write article button, the dashboard URL box, and recipes (several sources plus instructions, also started from selected rows on the candidates page). All queue `write_article_job`.
+- **Steps:** outline from the sources (the "air gap": the writer never sees source wording) → draft → copy check (rewrites passages that match a source) → first fact-check and fix (`WRITER_AUTO_AUDIT`) → saved. Live progress rides on `WorkflowRun.message` as `progress:<json>` (`app/writing/progress.py`).
+- **Fact-check and fix** on the article page re-runs the audit (`audit_content`).
+- **Site topics** are synced daily from Mindful CMS into `site_topic` (`app/writing/taxonomy.py`) and suggested per article.
 
-Configured via env vars: `N8N_CONTENT_WORKFLOW_URL`, `N8N_IMAGE_WORKFLOW_URL`, etc.
+Still on n8n: image generation (`N8N_IMAGE_WORKFLOW_URL`) and press releases (`N8N_RECIPE_WORKFLOW_URL`). n8n calls back into the `api` blueprint.
 
 ## Blueprints
 
@@ -74,9 +72,9 @@ Triggered hourly by Celery Beat or manually.
 ## Background Tasks (`app/tasks.py`, `app/celery.py`)
 
 Celery Beat schedule:
-- `check_publication_schedules` — every 60s, triggers n8n content generation
-- `check_candidate_content_schedules` — every 60s, triggers n8n candidate content gen
-- `check_research_schedules` — every hour, runs native research pipeline
+- `check_candidate_content_schedules` — every 60s; despite the name, starts scheduled research / candidate discovery
+- `sync_site_topics` — daily 6:15 UTC, refreshes publication website topics from Mindful
+- `generate_weekly_briefings` — Mondays 8:00 UTC
 
 ## API Authentication
 

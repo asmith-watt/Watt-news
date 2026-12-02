@@ -35,23 +35,19 @@ class Config:
     RESEARCH_RECENCY_DAYS = int(os.environ.get('RESEARCH_RECENCY_DAYS', 30))
 
     # n8n Workflow Triggers
-    N8N_CONTENT_WORKFLOW_URL = os.environ.get('N8N_CONTENT_WORKFLOW_URL')
     N8N_IMAGE_WORKFLOW_URL = os.environ.get('N8N_IMAGE_WORKFLOW_URL')
     N8N_AUDIT_WORKFLOW_URL = os.environ.get('N8N_AUDIT_WORKFLOW_URL')
     N8N_SUBMIT_URL_WORKFLOW_URL = os.environ.get('N8N_SUBMIT_URL_WORKFLOW_URL')
-    N8N_CANDIDATE_CONTENT_WORKFLOW_URL = os.environ.get('N8N_CANDIDATE_CONTENT_WORKFLOW_URL')
     N8N_RECIPE_WORKFLOW_URL = os.environ.get('N8N_RECIPE_WORKFLOW_URL')
 
     # Native writing pipeline (app/writing/), replacing n8n stage by stage.
     # AUDIT_ENGINE: 'n8n' (default) or 'native' for "Fact-check and fix".
     AUDIT_ENGINE = os.environ.get('AUDIT_ENGINE', 'n8n').lower()
     AUDIT_MODEL = os.environ.get('AUDIT_MODEL', 'claude-opus-5-5')
-    # WRITER_ENGINE: 'n8n' (default) or 'native' for writing from candidates
-    # (dashboard button and scheduled runs)
+    # WRITER_ENGINE: 'n8n' (default) or 'native' for writing articles on demand
+    # (candidate rows, the dashboard URL box, recipes)
     WRITER_ENGINE = os.environ.get('WRITER_ENGINE', 'n8n').lower()
     WRITER_MODEL = os.environ.get('WRITER_MODEL', 'claude-opus-5-5')
-    WRITER_MAX_ARTICLES = int(os.environ.get('WRITER_MAX_ARTICLES', 20))  # per run, as n8n
-    WRITER_CONCURRENCY = int(os.environ.get('WRITER_CONCURRENCY', 4))
     # Copy check: unquoted runs of this many words matching a source get rewritten
     WRITER_COPY_RUN_WORDS = int(os.environ.get('WRITER_COPY_RUN_WORDS', 10))
     # Fact-check and fix each on-demand article right after writing it

@@ -37,9 +37,12 @@ EVIDENCE_STATUSES = ['found_in_sources', 'partial', 'not_found_in_sources',
                      'contradicted_by_sources', 'not_applicable']
 ISSUE_FIELDS = ['body', 'deck', 'teaser', 'summary']
 ISSUE_CATEGORIES = ['unsupported_claim', 'numeric_or_date_error', 'missing_attribution',
-                    'overstated_claim', 'contradiction', 'vague_quantity', 'ai_style']
+                    'overstated_claim', 'contradiction', 'vague_quantity', 'ai_style',
+                    'house_style', 'puffery', 'format']
+# Style issues; everything else is a factual issue. Risk rates facts only.
+STYLE_CATEGORIES = {'ai_style', 'house_style', 'puffery', 'format'}
 FIX_ACTIONS = ['replace_sentence', 'edit_phrase', 'delete_sentence',
-               'add_attribution', 'soften_claim']
+               'add_attribution', 'soften_claim', 'trim', 'restructure']
 
 
 class AuditError(WritingError):
@@ -50,7 +53,7 @@ class AuditError(WritingError):
 # Prompts
 # --------------------------------------------------------------------------
 
-AUDIT_SYSTEM = """You are a meticulous fact-checking editor at a trade publication.
+_AUDIT_TEMPLATE = """You are a meticulous fact-checking editor at a trade publication.
 
 You are given a draft news article (its deck, teaser, summary and body) and the \
 source material it was written from. \
@@ -84,11 +87,15 @@ the problem text exactly as it appears in that field.
 
 Each issue needs a concrete recommended fix. replacement_text is the full \
 replacement for the quoted text (empty for delete_sentence). Never introduce a \
-fact, figure or quote that is not in the sources.
+fact, figure or quote that is not in the sources.{style_section}
 
-overall_risk rates how risky it would be to publish the draft as written; \
-risk_summary explains that rating in one or two sentences. A clean draft gets \
+overall_risk rates how risky it would be to publish the draft as written, \
+judged on factual issues only; risk_summary explains that rating in one or \
+two sentences. A clean draft gets \
 an empty issues list and "low". Report only real problems; don't pad the list."""
+
+# Facts only (no house style or template to check against)
+AUDIT_SYSTEM = _AUDIT_TEMPLATE.replace('{style_section}', '')
 
 PATCH_SYSTEM = """You are a patch editor at a trade publication. You get a draft \
 article (deck, teaser, summary and body), a fact-check report listing issues \
@@ -107,10 +114,56 @@ still resolve the issue.
 - If a fix to the body changes a fact that the deck, teaser or summary also \
 states, bring that field into line even if the report missed it. Otherwise leave \
 those fields exactly as they are.
+- Style fixes never change text inside quotation marks; quotes are verbatim.
+- For a "trim" fix, cut the least important material until the article fits; \
+never pad a short article. For "restructure", change only what the issue \
+describes (add or remove subheads, move a paragraph).
 
 Return every field in full, including ones you did not change. Return the body \
 as plain paragraphs separated by blank lines, without the [P0] paragraph \
 markers."""
+
+STYLE_SECTION = """
+
+Then check style against the house style and the article format below. Report \
+each real problem once, with these categories:
+- house_style: a house style (AP) rule is broken.
+- puffery: press-release language (excited, groundbreaking, world-class...) \
+outside a quote.
+- format: the article doesn't fit its format: length outside the range \
+(fix with action "trim" naming what to cut; never pad a short article), \
+subheads where the format has none or missing where it needs them (action \
+"restructure"), the wrong attribution verb, or the format's rules for the \
+dek, lede or ending.
+Never flag text inside quotation marks for style: quotes are verbatim. \
+The automatic style flags in the message come from regex checks and are often \
+wrong about context; confirm each against the rules before reporting it, and \
+report style problems they missed. Style issues don't change overall_risk."""
+
+
+def build_audit_system(house_style=None, template=None):
+    """The auditor's instructions, with style checks when the publication has
+    a house style or the article a template (template data, or None)."""
+    if not (house_style or template):
+        return AUDIT_SYSTEM
+    section = STYLE_SECTION
+    if house_style:
+        section += "\n\nHOUSE STYLE\n\n" + house_style.strip()
+    if template:
+        section += "\n\n" + format_rules(template)
+    return _AUDIT_TEMPLATE.replace('{style_section}', section)
+
+
+def format_rules(template):
+    """The template's checkable rules (structure, length, subheads,
+    attribution), without its long examples."""
+    lines = [f"ARTICLE FORMAT: {template['name']}", "", (template.get('structure') or '').strip()]
+    if template.get('length'):
+        lines += ["", f"Length: {template['length']} in the body."]
+    lines += ["Subheads: " + ("yes" if template.get('subheads') else "none"),
+              f"Attribution verb: \"{template.get('attribution') or 'said'}\"."]
+    return '\n'.join(lines)
+
 
 # --------------------------------------------------------------------------
 # Schemas (structured outputs)
@@ -204,13 +257,19 @@ def _call_json(client, model, system, user, schema, effort):
     return call_json(client, model, system, user, schema, effort, error=AuditError)
 
 
-def audit_draft(client, model, title, draft, sources_block):
+def audit_draft(client, model, title, draft, sources_block, system=None, lint=None):
+    """`system`: build_audit_system(...) when style is checked (default: facts
+    only). `lint`: style_lint candidates to confirm or dismiss."""
     user = (
         f"## Article title\n\n{title}\n\n"
         f"## Draft (version {draft.version_id})\n\n{format_draft(draft)}\n\n"
         f"## Sources\n\n{sources_block}"
     )
-    data, used = _call_json(client, model, AUDIT_SYSTEM, user, AUDIT_SCHEMA, effort='high')
+    if lint is not None:
+        from app.writing.style_lint import format_candidates
+        user += f"\n\n## Automatic style flags (confirm or dismiss)\n\n{format_candidates(lint)}"
+    data, used = _call_json(client, model, system or build_audit_system(), user, AUDIT_SCHEMA,
+                            effort='high')
     return AuditResult(draft.version_id, data['overall_risk'], data['risk_summary'].strip(),
                        data['issues'], used)
 
@@ -294,7 +353,17 @@ def run_audit(content, workflow_run, client=None, report=None, sources=None):
     draft = Draft(version.id, version.content, version.deck or '',
                   version.teaser or '', version.summary or '')
 
-    audit = audit_draft(client, model, content.title, draft, sources_block)
+    # Style: the publication's house style and the format the article was
+    # written in. Articles from before templates are checked for facts and
+    # house style only.
+    from app.writing.article_templates import article_template
+    from app.writing.style_lint import lint_draft
+    from app.writing.writer import template_data
+    house_style = (getattr(content.publication, 'style_guide', None) or '').strip() or None
+    template = template_data(article_template(content))
+    lint = lint_draft(draft, template) if (house_style or template) else None
+    audit = audit_draft(client, model, content.title, draft, sources_block,
+                        system=build_audit_system(house_style, template), lint=lint)
     db.session.add(VersionAudit(
         workflow_run_id=workflow_run.id,
         content_id=content.id,

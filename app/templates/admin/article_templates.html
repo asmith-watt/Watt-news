@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="mb-6">
+    <a href="{{ url_for('admin.publications') }}" class="text-blue-600 hover:underline">&larr; Back to Publications</a>
+</div>
+
+<div class="mb-6 flex justify-between items-center">
+    <div>
+        <h1 class="text-3xl font-bold text-gray-800">Article formats for {{ publication.name }}</h1>
+        <p class="text-gray-500 text-sm mt-1">Editors pick a format when they write an article, or leave it on Auto and the writer picks the best fit from "Use when". House style lives on the publication; voice lives on author profiles.</p>
+    </div>
+    <a href="{{ url_for('admin.new_article_template', pub_id=publication.id) }}"
+       class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex-shrink-0 ml-4">
+        New format
+    </a>
+</div>
+
+<div class="bg-white shadow-md rounded-lg overflow-hidden">
+    {% if templates %}
+    <div class="divide-y divide-gray-200">
+        {% for t in templates %}
+        <div class="px-6 py-4 hover:bg-gray-50">
+            <div class="flex justify-between items-start">
+                <div class="flex-1 min-w-0 mr-4">
+                    <div class="flex items-center space-x-2 mb-1">
+                        <h3 class="text-lg font-medium text-gray-900">{{ t.name }}</h3>
+                        {% if t.is_default %}<span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 rounded-full">Default</span>{% endif %}
+                        <span class="px-2 py-0.5 text-xs rounded-full {% if t.is_active %}bg-green-100 text-green-800{% else %}bg-red-100 text-red-800{% endif %}">
+                            {% if t.is_active %}Active{% else %}Inactive{% endif %}
+                        </span>
+                    </div>
+                    <p class="text-sm text-gray-600">{{ t.use_when or '' }}</p>
+                    <p class="text-xs text-gray-400 mt-2">
+                        {{ t.length_label() or 'Any length' }}
+                        &middot; {% if t.subheads %}Subheads{% else %}No subheads{% endif %}
+                        &middot; Attribution: "{{ t.attribution }}"
+                        {% if t.examples %}&middot; Has examples{% endif %}
+                    </p>
+                </div>
+                <div class="flex items-center space-x-2 flex-shrink-0">
+                    <a href="{{ url_for('admin.edit_article_template', pub_id=publication.id, id=t.id) }}"
+                       class="px-3 py-1 text-sm text-blue-600 hover:underline">Edit</a>
+                    <form method="POST" action="{{ url_for('admin.delete_article_template', pub_id=publication.id, id=t.id) }}"
+                          class="inline" onsubmit="return confirm('Delete this article format?');">
+                        <button type="submit" class="px-3 py-1 text-sm text-red-600 hover:underline">Delete</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="px-6 py-12 text-center text-gray-500">
+        No article formats yet. Without them the writer uses its general news structure.
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

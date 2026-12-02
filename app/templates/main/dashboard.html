@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "main/_format_select.html" import format_select %}
 
 {% macro sort_header(label, key, default_desc=false) %}
     {%- set is_active = (sort == key) -%}
@@ -46,8 +47,7 @@
         </div>
         {% if current_publication %}
         <div class="cd-row">
-            <button onclick="openRecipeModal()" class="cd-btn">New recipe</button>
-            <button onclick="showAuthorModal('candidates')" class="cd-btn cd-btn--solid">Write from selected candidates</button>
+            <button onclick="openRecipeModal()" class="cd-btn cd-btn--solid">New recipe</button>
         </div>
         {% endif %}
     </header>
@@ -202,12 +202,10 @@
 
 <!-- Hidden forms for workflow submission -->
 {% if current_publication %}
-<form id="candidates-form" method="POST" action="{{ url_for('main.trigger_candidate_content_workflow', id=current_publication.id) }}" class="hidden">
-    <input type="hidden" name="author_profile_id" id="candidates-author-id">
-</form>
 <form id="url-form" method="POST" action="{{ url_for('main.submit_url_workflow', id=current_publication.id) }}" class="hidden">
     <input type="hidden" name="source_url" id="url-form-source">
     <input type="hidden" name="author_profile_id" id="url-author-id">
+    <input type="hidden" name="article_template_id" id="url-template-id">
 </form>
 {% endif %}
 
@@ -236,6 +234,7 @@
                 <p style="margin:0; color:var(--muted); font-size:13.5px">This publication has no author voices yet, so the article uses the default style.</p>
                 {% endif %}
             </div>
+            {{ format_select('url-format', article_templates) }}
         </div>
         <div class="cd-dialog-foot">
             <button onclick="hideAuthorModal()" class="cd-btn cd-btn--quiet">Cancel</button>
@@ -316,6 +315,8 @@
                     {% endfor %}
                 </div>
             </div>
+
+            {{ format_select('recipe-format', article_templates) }}
 
             <div>
                 <label for="recipe-overrides" class="cd-label">Extra instructions <span class="cd-muted">(optional)</span></label>
@@ -465,12 +466,11 @@ function submitWithAuthor() {
     const selected = document.querySelector('input[name="modal_author"]:checked');
     const authorId = selected ? selected.value : '';
 
-    if (pendingWorkflowType === 'candidates') {
-        document.getElementById('candidates-author-id').value = authorId;
-        document.getElementById('candidates-form').submit();
-    } else if (pendingWorkflowType === 'url') {
+    if (pendingWorkflowType === 'url') {
         document.getElementById('url-form-source').value = document.getElementById('source-url-input').value.trim();
         document.getElementById('url-author-id').value = authorId;
+        const urlFormat = document.getElementById('url-format');
+        document.getElementById('url-template-id').value = urlFormat ? urlFormat.value : '';
         document.getElementById('url-form').submit();
     }
 }
@@ -630,7 +630,8 @@ function submitRecipe() {
             candidate_ids: candidateIds,
             static_source_ids: staticSourceIds,
             author_profile_id: authorId,
-            override_instructions: overrides
+            override_instructions: overrides,
+            article_template_id: (document.getElementById('recipe-format') || {}).value || null
         })
     })
     .then(r => r.json())
@@ -718,7 +719,6 @@ document.addEventListener('DOMContentLoaded', function() {
         const workflowType = getUrlParam('workflow_type');
         let runningMsg = 'Content generation workflow is running...';
         if (workflowType === 'submit_url') runningMsg = 'Article-from-URL workflow is running...';
-        else if (workflowType === 'candidate_content_generation') runningMsg = 'Candidate content generation workflow is running...';
         else if (workflowType === 'content_recipe') runningMsg = 'Content recipe workflow is running...';
         showWorkflowStatus('running', runningMsg);
         // Poll every 3 seconds

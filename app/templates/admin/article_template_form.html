@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% macro field(f, rows=None, help=None, mono=False) %}
+<div class="mb-4">
+    {{ f.label(class="block text-gray-700 font-bold mb-2") }}
+    {% if rows %}
+    {{ f(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" + (" font-mono text-sm" if mono else ""), rows=rows) }}
+    {% else %}
+    {{ f(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
+    {% endif %}
+    {% for error in f.errors %}<p class="text-red-500 text-sm mt-1">{{ error }}</p>{% endfor %}
+    {% if help %}<p class="text-gray-500 text-sm mt-1">{{ help }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto">
+    <div class="mb-4">
+        <a href="{{ url_for('admin.article_templates', pub_id=publication.id) }}" class="text-blue-600 hover:underline">&larr; Back to Article formats</a>
+    </div>
+
+    <div class="bg-white shadow-md rounded-lg p-8">
+        <h1 class="text-2xl font-bold mb-6">{% if template %}Edit{% else %}New{% endif %} article format</h1>
+        <p class="text-gray-600 mb-6">Publication: <strong>{{ publication.name }}</strong></p>
+
+        <form method="POST" action="">
+            {{ form.hidden_tag() }}
+            {{ field(form.name, help='For example: Analysis brief, News feature, How-to guide.') }}
+            {{ field(form.use_when, rows=2, help='What source material suits this format. The writer reads this when the editor leaves the format on Auto.') }}
+            <div class="grid grid-cols-2 gap-4">
+                {{ field(form.min_words) }}
+                {{ field(form.max_words) }}
+            </div>
+            <div class="grid grid-cols-2 gap-4">
+                {{ field(form.attribution) }}
+                {{ field(form.sort_order, help='Lower numbers list first.') }}
+            </div>
+            <div class="mb-4 flex items-center space-x-6">
+                <label class="flex items-center">{{ form.subheads(class="mr-2") }} <span class="text-gray-700 font-bold">{{ form.subheads.label.text }}</span></label>
+                <label class="flex items-center">{{ form.is_default(class="mr-2") }} <span class="text-gray-700 font-bold">{{ form.is_default.label.text }}</span></label>
+                <label class="flex items-center">{{ form.is_active(class="mr-2") }} <span class="text-gray-700 font-bold">{{ form.is_active.label.text }}</span></label>
+            </div>
+            {{ field(form.structure, rows=16, mono=True, help='Headline, dek, lede, body and ending rules, plus voice conventions for this format. Fact-check and fix checks articles against these.') }}
+            {{ field(form.examples, rows=12, mono=True, help='Annotated breakdowns of published pieces in this format. The writer copies the moves, not the wording.') }}
+
+            <div class="flex justify-end space-x-3">
+                <a href="{{ url_for('admin.article_templates', pub_id=publication.id) }}"
+                   class="px-4 py-2 text-gray-600 hover:underline">Cancel</a>
+                {{ form.submit(class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 cursor-pointer") }}
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

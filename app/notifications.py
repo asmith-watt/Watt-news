@@ -59,7 +59,7 @@ def send_job_notification(publication, job_type, stats, errors=None):
 
     Args:
         publication: Publication model instance.
-        job_type: One of 'research', 'content_generation', 'candidate_content_generation'.
+        job_type: 'research' or 'source_audit'.
         stats: Dict of key metrics (varies by job type).
         errors: Optional list of error strings.
     """
@@ -106,16 +106,6 @@ def _build_subject(publication, job_type, stats):
     if job_type == 'research':
         new = stats.get('new_candidates', 0)
         return f'[WATT] Research complete — {pub_name} — {new} new candidates'
-    elif job_type == 'content_generation':
-        if stats.get('error'):
-            return f'[WATT] Content generation FAILED — {pub_name}'
-        return f'[WATT] Content generation triggered — {pub_name}'
-    elif job_type == 'candidate_content_generation':
-        if stats.get('error'):
-            return f'[WATT] Candidate content generation FAILED — {pub_name}'
-        if 'articles_written' in stats:
-            return f'[WATT] {stats["articles_written"]} article(s) written — {pub_name}'
-        return f'[WATT] Candidate content generation triggered — {pub_name}'
     return f'[WATT] Job complete — {pub_name}'
 
 
@@ -123,8 +113,6 @@ def _build_html(publication, job_type, stats, errors):
     """Build an inline-styled HTML email body."""
     job_labels = {
         'research': 'Research Scan',
-        'content_generation': 'Content Generation',
-        'candidate_content_generation': 'Candidate Content Generation',
     }
     job_label = job_labels.get(job_type, job_type)
     timestamp = datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')

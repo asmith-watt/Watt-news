@@ -124,6 +124,9 @@ class Publication(db.Model):
     industry_description = db.Column(db.Text)
     reader_personas = db.Column(db.Text)
     reader_pain_points = db.Column(db.Text)
+    # House style for generated articles (e.g. the publication's AP rules);
+    # the writer follows it and the audit checks articles against it
+    style_guide = db.Column(db.Text)
     access_api_key = db.Column(db.String(256))
     cms_url = db.Column(db.String(256))
     cms_api_key = db.Column(db.String(256))
@@ -360,6 +363,9 @@ class ContentRecipe(db.Model):
     name = db.Column(db.String(256), nullable=False)
     author_profile_id = db.Column(db.Integer, db.ForeignKey('author_profile.id'), nullable=True)
     override_instructions = db.Column(db.Text, nullable=True)
+    # None = let the writer pick the publication's best-fitting template
+    article_template_id = db.Column(db.Integer, db.ForeignKey('article_template.id', ondelete='SET NULL'),
+                                    nullable=True)
     created_by_id = db.Column(db.Integer, db.ForeignKey('user.id'))
     last_run_at = db.Column(db.DateTime, nullable=True)
     last_workflow_run_id = db.Column(db.String(36), db.ForeignKey('workflow_run.id'), nullable=True)
@@ -709,3 +715,43 @@ class SiteTopic(db.Model):
 
     def __repr__(self):
         return f'<SiteTopic {self.hostname}/{self.path}>'
+
+
+class ArticleTemplate(db.Model):
+    """An article format for a publication: a news brief, a feature, a how-to.
+
+    Chosen when an article is written (or picked by the writer from
+    `use_when`). The writer follows its structure, length and attribution
+    style; the audit checks the draft against them. Voice comes from the
+    AuthorProfile and house style from Publication.style_guide, so neither
+    is repeated here.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    publication_id = db.Column(db.Integer, db.ForeignKey('publication.id'), nullable=False, index=True)
+    name = db.Column(db.String(128), nullable=False)
+    use_when = db.Column(db.Text)            # what source material suits this format
+    structure = db.Column(db.Text)           # headline, dek, lede, body, ending rules
+    examples = db.Column(db.Text)            # annotated breakdowns of published pieces
+    min_words = db.Column(db.Integer)
+    max_words = db.Column(db.Integer)
+    subheads = db.Column(db.Boolean, default=False, nullable=False)
+    attribution = db.Column(db.String(8), default='said', nullable=False)   # 'said' or 'says'
+    is_default = db.Column(db.Boolean, default=False, nullable=False)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    sort_order = db.Column(db.Integer, default=0, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    publication = db.relationship('Publication', backref=db.backref('article_templates', lazy='dynamic'))
+
+    def length_label(self):
+        if self.min_words and self.max_words:
+            return f"{self.min_words:,}-{self.max_words:,} words"
+        if self.max_words:
+            return f"up to {self.max_words:,} words"
+        if self.min_words:
+            return f"at least {self.min_words:,} words"
+        return ''
+
+    def __repr__(self):
+        return f'<ArticleTemplate {self.name}>'

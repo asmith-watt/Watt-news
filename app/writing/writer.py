@@ -1,6 +1,8 @@
-"""Write articles from candidates: the native "Write News Drafts" workflow.
+"""Write an article on demand: the native replacement for n8n's writing workflows.
 
-Replaces the n8n candidate content workflow. Each candidate goes through:
+Editors start one article at a time, from a candidate row, the dashboard URL
+box or a recipe (several sources plus instructions); see run_article_job.
+The sources go through:
 
 1. Outline: Claude reads the source and writes a fact-dense outline in its
    own words: angle, beats, every usable fact as a terse note, direct quotes
@@ -12,10 +14,11 @@ Replaces the n8n candidate content workflow. Each candidate goes through:
    a source is sent back for one targeted rewrite; anything still matching
    is listed in the editor notes.
 
-The result is a NewsContent with one draft ContentVersion; the outline and the
-copy-check result go in NewsContent.extra_data. "Fact-check and fix" then
-audits the draft against the original sources, which catches anything the
-outline got wrong or left out.
+The result is a NewsContent with one draft ContentVersion; the outline, the
+copy-check result and suggested site topics go in NewsContent.extra_data.
+The first fact-check and fix then runs in the same job (WRITER_AUTO_AUDIT),
+against the original sources, which catches anything the outline got wrong
+or left out.
 
 Differences from the n8n version, on purpose:
 - One writer, not three: the client dropped the write-in-three-LLMs step.
@@ -27,17 +30,15 @@ Differences from the n8n version, on purpose:
   dates can't be misremembered. Model names come from the API response.
 - The publication's audience description goes in the prompts.
 
-The Claude calls run in parallel threads; only the main thread touches the
-database, and each article is saved as soon as it is written.
+The Claude calls are plain functions; only run_article_job and save_article
+touch the database.
 """
 import json
 import logging
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from collections import Counter
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
-from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 
 from app.writing.llm import WritingError, call_json, make_client, obj_schema
@@ -65,28 +66,81 @@ ARTICLE_FIELDS = ['title', 'deck', 'teaser', 'summary', 'body']
 # --------------------------------------------------------------------------
 
 def _audience(publication):
-    audience = (publication.industry_description or '').strip()
-    return ["", "About the publication's readers:", audience] if audience else []
+    """Who reads the publication: its description, personas and pain points."""
+    parts = []
+    for label, value in (("About the publication's readers:", publication.industry_description),
+                         ("Reader personas:", getattr(publication, 'reader_personas', None)),
+                         ("What keeps readers up at night:", getattr(publication, 'reader_pain_points', None))):
+        if (value or '').strip():
+            parts += ["", label, value.strip()]
+    return parts
 
 
-def build_outline_system(publication):
-    return '\n'.join([
+def template_data(template):
+    """An ArticleTemplate as plain data (prompts are built from this)."""
+    if template is None:
+        return None
+    return {'id': template.id, 'name': template.name, 'use_when': template.use_when or '',
+            'structure': template.structure or '', 'examples': template.examples or '',
+            'min_words': template.min_words, 'max_words': template.max_words,
+            'subheads': bool(template.subheads), 'attribution': template.attribution or 'said',
+            'length': template.length_label()}
+
+
+def template_block(t):
+    """The article-format section of the writer's prompt."""
+    lines = [f"ARTICLE FORMAT: {t['name']}", "", t['structure'].strip()]
+    if t['length']:
+        lines += ["", f"Length: {t['length']} in the body. Fit the material: a thin source "
+                      "should land at the low end, not be padded."]
+    lines += ["", "Subheads: " + ('use "## " sentence-case subheads as this format describes.'
+                                  if t['subheads'] else 'none in this format.')]
+    lines += [f"Attribution verb: \"{t['attribution']}\"."]
+    if t['examples'].strip():
+        lines += ["", "Published pieces in this format (copy the moves, not the wording; where "
+                      "an example breaks the house style, the house style wins):", "",
+                  t['examples'].strip()]
+    return '\n'.join(lines)
+
+
+def build_outline_system(publication, template=None, options=None):
+    """`template`: the chosen format (plain data), so beats fit its shape.
+    `options`: formats to choose from when the editor left it to the writer."""
+    parts = [
         f"You are a news editor at {publication.name}, a trade publication with an "
         "industry-literate audience.",
         *_audience(publication),
         "",
         OUTLINE_RULES,
-    ])
+    ]
+    if template:
+        parts += ["", f"The article will be a {template['name']} ({template['length'] or 'any length'}). "
+                      "Plan beats that fit that format:", template['structure'].strip()]
+    elif options:
+        parts += ["", "Choose the article format in `format` (by id) from this publication's formats, "
+                      "by what the source material can support, and say why in `format_reason`. "
+                      "Then plan beats that fit it:"]
+        parts += [f"- id {o['id']}: {o['name']} ({o['length'] or 'any length'}). Use when: {o['use_when']}"
+                  for o in options.values()]
+    return '\n'.join(parts)
 
 
-def build_write_system(publication):
-    return '\n'.join([
-        f"You are a professional journalist writing a complete news article for "
+def build_write_system(publication, template=None):
+    """The writer's instructions: readers, house style, then the article format
+    (the template's, or the generic news structure when there is none)."""
+    house = (getattr(publication, 'style_guide', None) or '').strip()
+    parts = [
+        f"You are a professional journalist writing a complete article for "
         f"{publication.name}, a trade publication with an industry-literate audience.",
         *_audience(publication),
         "",
-        WRITE_RULES,
-    ])
+        WRITE_BASE,
+    ]
+    if house:
+        parts += ["", "HOUSE STYLE (follow it throughout; it wins over the examples)", "", house]
+    parts += ["", template_block(template) if template else WRITE_DEFAULT_FORMAT,
+              "", write_fields(template)]
+    return '\n'.join(parts)
 
 
 OUTLINE_RULES = """Your job in this step is NOT to write the article. Read \
@@ -182,15 +236,35 @@ FIELDS
 - teaser: one or two sentences for the web and social posts.
 - summary: a two- to three-sentence summary of the article.
 - body: the article as plain paragraphs separated by blank lines. Do not \
-repeat the headline. Use a few short "### " subheadings only if the article \
-is long enough to need them.
+repeat the headline. {subheads}
 - keywords: three to eight search keywords.
 - notes: for the editor, not the reader. One short item per point, each a \
 sentence or two, tagged by kind: "missing" for information the outline \
 lacked, "verify" for claims or figures worth checking before publishing, \
 "judgment" for calls you made (what you left out or how you framed \
-something). Keep internal reasoning and editorial comments out of the \
+something), "gap" for a voice or fact the article needs that the sources \
+lack (with suggested sources and interview questions). Keep internal reasoning and editorial comments out of the \
 article itself. Empty if there is nothing to flag.""".replace('{title_max}', str(TITLE_MAX_CHARS))
+
+
+# WRITE_RULES in parts: the base (AP, sourcing, quotes) always applies; a
+# template replaces the generic structure / density / style; the fields
+# section adapts its subhead rule to the template.
+WRITE_BASE, _rest = WRITE_RULES.split('\n\nSTRUCTURE\n', 1)
+WRITE_DEFAULT_FORMAT, _fields = ('STRUCTURE\n' + _rest).split('\n\nFIELDS\n', 1)
+_FIELDS = 'FIELDS\n' + _fields
+_DEFAULT_SUBHEADS = ('Use a few short "## " subheadings only if the article is long '
+                     'enough to need them.')
+
+
+def write_fields(template=None):
+    if template is None:
+        rule = _DEFAULT_SUBHEADS
+    elif template['subheads']:
+        rule = 'Use "## " sentence-case subheads as the article format describes.'
+    else:
+        rule = 'No subheads.'
+    return _FIELDS.replace('{subheads}', rule)
 
 
 REWRITE_SYSTEM = """You are a copy editor at a trade publication. Some \
@@ -266,6 +340,8 @@ class Assignment:
     topics_block: str = ''  # the site's topics to choose from, or ''
     topics: dict = field(default_factory=dict)   # path -> {name, url}
     instructions_block: str = ''   # editor's instructions, or ''
+    template: dict = None          # chosen format (template_data), or None
+    template_options: dict = field(default_factory=dict)   # id -> template_data, to pick from
 
 
 @dataclass
@@ -282,6 +358,7 @@ class Article:
     outline: dict = None
     copy_check: dict = None
     topics: list = field(default_factory=list)   # [{path, name, url}]
+    template: dict = None    # {id, name, auto} of the format it was written in
 
 
 def describe_candidate(candidate, include_angle=True):
@@ -353,7 +430,7 @@ def instructions_block(instructions):
 
 
 def make_assignment(candidates, sources, author=None, topic_choices=('', {}), instructions=None,
-                    key=None):
+                    key=None, template=None, template_options=None):
     """Prompts for one article written from `sources`.
 
     `candidates` (one or a list) are the candidates behind some of the sources;
@@ -390,12 +467,24 @@ def make_assignment(candidates, sources, author=None, topic_choices=('', {}), in
         topics_block=topic_choices[0],
         topics=topic_choices[1],
         instructions_block=instr,
+        template=template,
+        template_options=template_options or {},
     )
+
+
+def outline_schema(options=None):
+    if not options:
+        return OUTLINE_SCHEMA
+    return {**OUTLINE_SCHEMA,
+            'properties': {**OUTLINE_SCHEMA['properties'],
+                           'format': {'type': 'string', 'enum': list(options)},
+                           'format_reason': {'type': 'string'}},
+            'required': OUTLINE_SCHEMA['required'] + ['format', 'format_reason']}
 
 
 def outline_story(client, model, system, assignment):
     data, used = call_json(client, model, system, assignment.outline_prompt,
-                           OUTLINE_SCHEMA, effort='high')
+                           outline_schema(assignment.template_options), effort='high')
     if not data['beats']:
         raise WritingError('The outline came back empty')
     return data, used
@@ -442,13 +531,28 @@ def produce_article(client, model, outline_system, write_system, assignment, run
                     report=None):
     """Outline, draft, copy check (and one rewrite if needed).
 
+    `outline_system` / `write_system` are prompt strings, or functions of the
+    article format (template data or None) when the format matters: the
+    writer's instructions depend on the format the outliner picked.
     `report(step, detail=None)` is called as each step starts (see progress.py).
     """
     report = report or (lambda step, detail=None: None)
     report('outline')
+    if callable(outline_system):
+        outline_system = outline_system(assignment.template, assignment.template_options)
     outline, _ = outline_story(client, model, outline_system, assignment)
+
+    template, auto = assignment.template, False
+    if template is None and assignment.template_options:
+        template = assignment.template_options.get(outline.get('format'))
+        auto = template is not None
     n_facts = sum(len(b['facts']) for b in outline['beats'])
-    report('draft', f"{len(outline['beats'])} beats, {n_facts} facts, {len(outline['quotes'])} quotes")
+    detail = f"{len(outline['beats'])} beats, {n_facts} facts, {len(outline['quotes'])} quotes"
+    if template:
+        detail = f"{template['name']}; {detail}"
+    report('draft', detail)
+    if callable(write_system):
+        write_system = write_system(template)
     draft, used = write_from_outline(client, model, write_system, assignment, outline)
     report('copy_check')
 
@@ -481,6 +585,8 @@ def produce_article(client, model, outline_system, write_system, assignment, run
         copy_check=copy_check,
         topics=pick_topics([draft.get('primary_topic')] + list(draft.get('other_topics') or []),
                            assignment.topics),
+        template=({'id': template['id'], 'name': template['name'], 'auto': auto,
+                   'reason': outline.get('format_reason') if auto else None} if template else None),
     )
 
 
@@ -496,23 +602,6 @@ def pick_topics(paths, choices):
 # --------------------------------------------------------------------------
 # Orchestration (database)
 # --------------------------------------------------------------------------
-
-def candidates_to_write(publication, limit=None):
-    """The candidates a run picks up; same rules as GET /api/candidates/<id>,
-    which the n8n workflow used: selected candidates (new ones when the
-    publication skips review), minus stories it already ran, best first."""
-    from app.models import CandidateArticle
-    from app.research.house_content import apply_coverage_filter
-
-    status = 'selected' if publication.require_candidate_review else 'new'
-    limit = limit or current_app.config.get('WRITER_MAX_ARTICLES', 20)
-    query = CandidateArticle.query.filter(
-        CandidateArticle.publication_id == publication.id,
-        CandidateArticle.status == status,
-    )
-    query = apply_coverage_filter(query, 'not_covered')
-    return query.order_by(CandidateArticle.relevance_score.desc()).limit(limit).all()
-
 
 def source_name_for(candidate):
     meta = candidate.extra_metadata or {}
@@ -556,7 +645,7 @@ def save_article(publication, candidates, article, extra_sources=()):
         published_date=first.published_date if first is not None else None,
         status='staged',
         extra_data={'outline': article.outline, 'copy_check': article.copy_check,
-                    'topics': article.topics},
+                    'topics': article.topics, 'template': article.template},
     )
     db.session.add(content)
     db.session.flush()
@@ -592,146 +681,12 @@ def save_article(publication, candidates, article, extra_sources=()):
     return content
 
 
-@dataclass
-class WriteSummary:
-    candidates: int = 0
-    written: list = field(default_factory=list)    # NewsContent ids
-    failed: list = field(default_factory=list)     # (candidate_id, error)
-    skipped: list = field(default_factory=list)    # (candidate_id, reason)
-    timed_out: bool = False
-    progress: dict = None    # final step snapshot, kept on the run
-
-    def message(self):
-        if not self.candidates:
-            return 'No candidates to write'
-        parts = [f'Wrote {len(self.written)} of {self.candidates} article(s)']
-        if self.skipped:
-            parts.append(f'{len(self.skipped)} skipped: ' +
-                         '; '.join(f'candidate {c}: {r}' for c, r in self.skipped))
-        if self.failed:
-            parts.append(f'{len(self.failed)} failed: ' +
-                         '; '.join(f'candidate {c}: {e}' for c, e in self.failed))
-        if self.timed_out:
-            parts.append('ran out of time before finishing the rest')
-        return '; '.join(parts)
-
-    def short_message(self):
-        """Counts only: the step tracker shows each article's reason."""
-        if not self.candidates:
-            return 'No candidates to write'
-        parts = [f'Wrote {len(self.written)} of {self.candidates} article(s)']
-        if self.skipped:
-            parts.append(f'{len(self.skipped)} skipped')
-        if self.failed:
-            parts.append(f'{len(self.failed)} failed')
-        if self.timed_out:
-            parts.append('ran out of time')
-        return ', '.join(parts)
-
-
-def run_candidate_writing(publication, workflow_run, author=None, client=None, limit=None):
-    """Write an article for each candidate the run picks up. Returns a WriteSummary.
-
-    Failures are per candidate: the rest still get written. Progress goes on
-    workflow_run.message, which the dashboard shows while it polls.
-    """
-    from app import db
-    from app.models import CandidateArticle
-
-    summary = WriteSummary()
-    candidates = candidates_to_write(publication, limit)
-    summary.candidates = len(candidates)
-    if not candidates:
-        return summary
-
-    tracker = StepTracker('writing', workflow_run)
-    for c in candidates:
-        tracker.add(c.id, c.title or c.url, step='sources')
-
-    def progress(force=False):
-        done = len(summary.written) + len(summary.failed) + len(summary.skipped)
-        tracker.set_summary(f'Writing {summary.candidates} article(s): {done} done')
-        tracker.flush(force)
-
-    progress(force=True)
-    if client is None:
-        client = make_client()
-    model = current_app.config.get('WRITER_MODEL') or DEFAULT_MODEL
-    run_words = current_app.config.get('WRITER_COPY_RUN_WORDS') or DEFAULT_RUN_WORDS
-    outline_system = build_outline_system(publication)
-    write_system = build_write_system(publication)
-    topic_choices = site_topic_choices(publication)
-
-    # Sources are gathered here, in the app context: Firecrawl and the DB
-    assignments = []
-    for c in candidates:
-        source = source_for_url(c.url, c)
-        if source.origin == 'unavailable':
-            summary.skipped.append((c.id, 'no source text could be retrieved'))
-            tracker.step(c.id, 'skipped', 'no source text could be retrieved')
-        else:
-            assignments.append(make_assignment(c, [source], author, topic_choices))
-            tracker.step(c.id, 'waiting', 'source: ' + _ORIGIN_LABELS.get(source.origin, source.origin))
-        progress()
-
-    workers = max(1, min(current_app.config.get('WRITER_CONCURRENCY', 4), len(assignments) or 1))
-    pool = ThreadPoolExecutor(max_workers=workers)
-    try:
-        pending = {pool.submit(produce_article, client, model, outline_system, write_system,
-                               a, run_words, tracker.reporter(a.candidate_id)): a
-                   for a in assignments}
-        while pending:
-            # Wake up regularly so steps reported by the threads reach the UI
-            done, _ = wait(pending, timeout=1.5, return_when=FIRST_COMPLETED)
-            for future in done:
-                a = pending.pop(future)
-                try:
-                    article = future.result()
-                except Exception as e:
-                    logger.error(f"Writing candidate {a.candidate_id} failed: {e}", exc_info=True)
-                    summary.failed.append((a.candidate_id, str(e)))
-                    tracker.step(a.candidate_id, 'failed', str(e)[:300])
-                    continue
-                candidate = db.session.get(CandidateArticle, a.candidate_id)
-                if candidate is None or candidate.status == 'processed':
-                    # Another run wrote it while this one was working
-                    summary.skipped.append((a.candidate_id, 'already written by another run'))
-                    tracker.step(a.candidate_id, 'skipped', 'already written by another run')
-                else:
-                    content = save_article(publication, candidate, article)
-                    summary.written.append(content.id)
-                    detail = article.title
-                    if current_app.config.get('WRITER_AUTO_AUDIT', True):
-                        # Batch writers run in parallel threads, so each article's
-                        # first fact-check runs as its own job
-                        from app.tasks import start_audit
-                        start_audit(content)
-                        detail += ' (fact-check queued)'
-                    tracker.step(a.candidate_id, 'saved', detail, content_id=content.id)
-            progress()
-    except SoftTimeLimitExceeded:
-        # Articles saved so far stay saved; the rest go back for the next run
-        db.session.rollback()
-        summary.timed_out = True
-        for item in tracker.snapshot()['items']:
-            if item['step'] not in ('saved', 'failed', 'skipped'):
-                tracker.step(item['id'], 'failed', 'ran out of time')
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-
-    # Leave the finished steps on the run, under the final summary
-    tracker.set_summary(summary.short_message())
-    tracker.flush(force=True)
-    summary.progress = tracker.snapshot()
-    return summary
-
-
 # --------------------------------------------------------------------------
 # One article on demand (candidate row, URL box, recipes)
 # --------------------------------------------------------------------------
 
 def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static_source_ids=(),
-                    author=None, instructions=None, client=None):
+                    author=None, instructions=None, client=None, template_id=None):
     """Write one article from any mix of candidates, URLs and pasted sources.
 
     Runs in the calling thread and reports each step on workflow_run (see
@@ -790,10 +745,18 @@ def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static
             client = make_client()
         model = current_app.config.get('WRITER_MODEL') or DEFAULT_MODEL
         run_words = current_app.config.get('WRITER_COPY_RUN_WORDS') or DEFAULT_RUN_WORDS
+        # The editor's format, or let the outliner pick among the publication's
+        from app.writing.article_templates import active_templates, get_template
+        chosen = template_data(get_template(publication, template_id))
+        options = {} if chosen else {str(t.id): template_data(t) for t in active_templates(publication)}
         assignment = make_assignment(candidates, sources, author, site_topic_choices(publication),
-                                     instructions=instructions, key='article')
-        article = produce_article(client, model, build_outline_system(publication),
-                                  build_write_system(publication), assignment, run_words, report)
+                                     instructions=instructions, key='article',
+                                     template=chosen, template_options=options)
+        article = produce_article(
+            client, model,
+            lambda t, opts: build_outline_system(publication, t, opts),
+            lambda t: build_write_system(publication, t),
+            assignment, run_words, report)
         if missing:
             article.notes = append_note_block(article.notes, 'Sources that could not be retrieved',
                                               [s.url for s in missing])

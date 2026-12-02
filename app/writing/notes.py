@@ -18,6 +18,7 @@ NOTE_KINDS = {
     'missing': 'Missing from the sources',
     'verify': 'Worth checking',
     'judgment': 'Judgment calls',
+    'gap': 'Reporting gaps',
 }
 
 # Endings that look like a sentence end but aren't: U.S. / Inc. / Jan. / e.g.

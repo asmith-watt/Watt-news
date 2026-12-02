@@ -87,6 +87,23 @@ def register_commands(app):
         for host, stats in sync_site_topics().items():
             click.echo(f'{host}: {stats}')
 
+    @app.cli.command('seed-article-templates')
+    @click.argument('publication_id', type=int)
+    @click.option('--seed', default='feed_and_grain', help='Seed set to load')
+    @click.option('--replace', is_flag=True, help='Delete the publication\'s templates first')
+    def seed_article_templates(publication_id, seed, replace):
+        """Load article templates (and house style, if unset) into a publication."""
+        from app.writing.article_templates import seed_publication
+        publication = db.session.get(Publication, publication_id)
+        if publication is None:
+            raise click.ClickException(f'Publication {publication_id} not found')
+        try:
+            added, style_set = seed_publication(publication, seed=seed, replace=replace)
+        except ValueError as e:
+            raise click.ClickException(str(e))
+        click.echo(f'{publication.name}: {added} templates added'
+                   + ('; house style set' if style_set else '; house style kept'))
+
     @app.cli.command('test-triage')
     @click.argument('publication_id', type=int)
     @click.option('--save/--no-save', default=False, help='Save triaged items as test candidates')
