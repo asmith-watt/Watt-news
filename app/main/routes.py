@@ -1390,6 +1390,13 @@ def research_status(id):
     return jsonify({'run': run.to_dict() if run else None})
 
 
+@bp.app_template_filter('note_groups')
+def note_groups_filter(text):
+    """Writer notes as [{heading, items}] for display (see app/writing/notes.py)."""
+    from app.writing.notes import group_notes
+    return group_notes(text)
+
+
 @bp.route('/publication/<int:id>/writing-runs')
 @login_required
 def writing_runs(id):

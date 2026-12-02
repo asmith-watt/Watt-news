@@ -349,6 +349,11 @@
 .cd-article hr { border: 0; border-top: 1px solid var(--line); }
 
 .cd-notes { margin-top: 22px; padding: 14px 16px; border-left: 2px solid var(--line-strong); background: var(--wash); border-radius: 0 8px 8px 0; font-size: 13.5px; color: var(--ink-soft); white-space: pre-wrap; }
+.cd-notes--grouped { white-space: normal; }
+.cd-notes-h { margin: 12px 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--ink); }
+.cd-notes--grouped .cd-fieldname + .cd-notes-h { margin-top: 6px; }
+.cd-notes-list { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 5px; line-height: 1.5; }
+.cd-notes-list li::marker { color: var(--muted); }
 
 .cd-review { margin-top: 22px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .cd-review.hidden { display: none; }

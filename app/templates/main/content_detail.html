@@ -5,6 +5,17 @@
 {%- endmacro %}
 
 {% block content %}
+{% macro writer_notes(text) %}
+<div class="cd-notes cd-notes--grouped">
+    <span class="cd-fieldname" style="white-space:normal">Notes from the AI writer</span>
+    {% for group in (text or '')|note_groups %}
+    {% if group.heading %}<p class="cd-notes-h">{{ group.heading }}</p>{% endif %}
+    <ul class="cd-notes-list">
+        {% for item in group['items'] %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+    {% endfor %}
+</div>
+{% endmacro %}
 <div class="cd cd-proof">
     <a href="{{ url_for('main.dashboard', publication_id=content.publication_id) }}" class="cd-back">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
@@ -209,7 +220,7 @@
             <!-- Writer's notes -->
             <div id="notes-block-{{ version.id }}" {% if not version.notes %}style="display:none"{% endif %}>
                 <div class="version-display-{{ version.id }}">
-                    <div class="cd-notes"><span class="cd-fieldname" style="white-space:normal">Notes from the AI writer</span>{{ version.notes or '' }}</div>
+                    {{ writer_notes(version.notes) }}
                 </div>
                 <div class="version-edit-{{ version.id }} hidden" style="margin-top:22px">
                     <label for="edit-notes-{{ version.id }}" class="cd-fieldname">Notes from the AI writer</label>
@@ -265,7 +276,7 @@
         </div>
         {% endif %}
         {% if content.notes %}
-        <div class="cd-notes"><span class="cd-fieldname" style="white-space:normal">Notes from the AI writer</span>{{ content.notes }}</div>
+        {{ writer_notes(content.notes) }}
         {% endif %}
     </section>
     {% endif %}

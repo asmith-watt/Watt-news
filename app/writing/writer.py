@@ -41,6 +41,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 
 from app.writing.llm import WritingError, call_json, make_client, obj_schema
+from app.writing.notes import NOTE_KINDS, append_note_block, format_note_items
 from app.writing.originality import DEFAULT_RUN_WORDS, check_fields
 from app.writing.progress import StepTracker
 from app.writing.taxonomy import topic_url, topics_for
@@ -184,10 +185,12 @@ FIELDS
 repeat the headline. Use a few short "### " subheadings only if the article \
 is long enough to need them.
 - keywords: three to eight search keywords.
-- notes: for the editor, not the reader: information the outline lacked, \
-claims worth verifying, and any judgment calls you made. Keep internal \
-reasoning and editorial comments out of the article itself. Empty if there \
-is nothing to flag.""".replace('{title_max}', str(TITLE_MAX_CHARS))
+- notes: for the editor, not the reader. One short item per point, each a \
+sentence or two, tagged by kind: "missing" for information the outline \
+lacked, "verify" for claims or figures worth checking before publishing, \
+"judgment" for calls you made (what you left out or how you framed \
+something). Keep internal reasoning and editorial comments out of the \
+article itself. Empty if there is nothing to flag.""".replace('{title_max}', str(TITLE_MAX_CHARS))
 
 
 REWRITE_SYSTEM = """You are a copy editor at a trade publication. Some \
@@ -226,7 +229,10 @@ WRITE_SCHEMA = obj_schema({
     'summary': {'type': 'string'},
     'body': {'type': 'string'},
     'keywords': {'type': 'array', 'items': {'type': 'string'}},
-    'notes': {'type': 'string'},
+    'notes': {'type': 'array', 'items': obj_schema({
+        'kind': {'type': 'string', 'enum': list(NOTE_KINDS)},
+        'note': {'type': 'string'},
+    })},
 })
 
 REWRITE_SCHEMA = obj_schema({name: {'type': 'string'} for name in ARTICLE_FIELDS})
@@ -456,11 +462,10 @@ def produce_article(client, model, outline_system, write_system, assignment, run
         copy_check['rewritten'] = True
         copy_check['remaining'] = check_fields(fields(draft), assignment.source_texts, run_words)
 
-    notes = draft['notes'].strip()
+    notes = format_note_items(draft['notes'])
     if copy_check['remaining']:
-        still = '; '.join(f'"{p}"' for ps in copy_check['remaining'].values() for p in ps)
-        notes = (notes + '\n\n' if notes else '') + (
-            f"Copy check: these passages still match the source's wording: {still}")
+        notes = append_note_block(notes, "Still matches the source's wording",
+                                  [f'"{p}"' for ps in copy_check['remaining'].values() for p in ps])
 
     return Article(
         candidate_id=assignment.candidate_id,
@@ -781,8 +786,8 @@ def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static
         article = produce_article(client, model, build_outline_system(publication),
                                   build_write_system(publication), assignment, run_words, report)
         if missing:
-            note = 'Sources that could not be retrieved: ' + ', '.join(s.url for s in missing)
-            article.notes = (article.notes + '\n\n' if article.notes else '') + note
+            article.notes = append_note_block(article.notes, 'Sources that could not be retrieved',
+                                              [s.url for s in missing])
 
         extra = [s for s in sources if s.url not in {c.url for c in candidates}]
         content = save_article(publication, candidates, article, extra)
