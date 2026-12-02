@@ -720,6 +720,20 @@ def _trigger_recipe_workflow(recipe):
     Returns the WorkflowRun. Raises ValueError if the workflow URL is not
     configured. Network failures mark the run failed and re-raise.
     """
+    if current_app.config.get('WRITER_ENGINE') == 'native':
+        from app.tasks import start_article_job
+        run = start_article_job(
+            recipe.publication, 'content_recipe', triggered_by_id=current_user.id,
+            candidate_ids=[c.id for c in recipe.candidates],
+            static_source_ids=[s.id for s in recipe.static_sources],
+            author_profile_id=recipe.author_profile_id,
+            instructions=recipe.override_instructions,
+        )
+        recipe.last_run_at = datetime.utcnow()
+        recipe.last_workflow_run_id = run.id
+        db.session.commit()
+        return run
+
     workflow_url = current_app.config.get('N8N_RECIPE_WORKFLOW_URL')
     if not workflow_url:
         raise ValueError('Recipe workflow URL is not configured. Set N8N_RECIPE_WORKFLOW_URL environment variable.')
@@ -967,6 +981,14 @@ def submit_url_workflow(id):
     if not source_url or not source_url.startswith(('http://', 'https://')):
         flash('Please enter a valid URL starting with http:// or https://', 'error')
         return redirect(url_for('main.dashboard', publication_id=id))
+
+    if current_app.config.get('WRITER_ENGINE') == 'native':
+        from app.tasks import start_article_job
+        run = start_article_job(publication, 'submit_url', triggered_by_id=current_user.id,
+                                urls=[source_url],
+                                author_profile_id=request.form.get('author_profile_id', type=int))
+        return redirect(url_for('main.dashboard', publication_id=id, workflow_id=run.id,
+                                workflow_type='submit_url'))
 
     workflow_url = current_app.config.get('N8N_SUBMIT_URL_WORKFLOW_URL')
     if not workflow_url:
@@ -1368,6 +1390,46 @@ def research_status(id):
     return jsonify({'run': run.to_dict() if run else None})
 
 
+@bp.route('/publication/<int:id>/writing-runs')
+@login_required
+def writing_runs(id):
+    """Articles being written for a publication, and ones finished in the
+    last half hour, for the "Writing now" tray (polled by the candidates page)."""
+    if not current_user.has_role('admin') and not current_user.has_publication_access(id):
+        return jsonify({'error': 'Access denied'}), 403
+
+    from datetime import timedelta
+    from app.writing.progress import decode
+
+    now = datetime.utcnow()
+    runs = WorkflowRun.query.filter(
+        WorkflowRun.publication_id == id,
+        WorkflowRun.workflow_type.in_(['submit_url', 'content_recipe', 'candidate_content_generation']),
+        WorkflowRun.created_at >= now - timedelta(hours=3),
+    ).order_by(WorkflowRun.created_at.desc()).limit(20).all()
+
+    out = []
+    for run in runs:
+        finished = run.status in ('completed', 'failed')
+        if finished and run.completed_at and run.completed_at < now - timedelta(minutes=30):
+            continue
+        progress, message = decode(run.message)
+        if progress is None and run.status in ('pending', 'running') and \
+                run.created_at < now - timedelta(minutes=45):
+            continue   # n8n runs never report back when they finish
+        out.append({
+            'id': run.id,
+            'type': run.workflow_type,
+            'status': run.status,
+            'message': message,
+            'progress': progress,
+            'created_at': run.created_at.isoformat() if run.created_at else None,
+            'completed_at': run.completed_at.isoformat() if run.completed_at else None,
+            'mine': run.triggered_by_id == current_user.id,
+        })
+    return jsonify({'runs': out})
+
+
 @bp.route('/candidate/<int:id>/status', methods=['POST'])
 @login_required
 def update_candidate_status(id):
@@ -1452,6 +1514,15 @@ def create_article_from_candidate(id):
 
     if not current_user.has_role('admin') and not current_user.has_publication_access(candidate.publication_id):
         return jsonify({'error': 'Access denied'}), 403
+
+    if current_app.config.get('WRITER_ENGINE') == 'native':
+        # The candidate is marked processed when its article is saved
+        from app.tasks import start_article_job
+        data = request.get_json(silent=True) or {}
+        run = start_article_job(candidate.publication, 'submit_url', triggered_by_id=current_user.id,
+                                candidate_ids=[candidate.id],
+                                author_profile_id=data.get('author_profile_id'))
+        return jsonify({'success': True, 'workflow_id': run.id, 'native': True})
 
     workflow_url = current_app.config.get('N8N_SUBMIT_URL_WORKFLOW_URL')
     if not workflow_url:

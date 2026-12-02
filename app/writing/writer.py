@@ -33,6 +33,7 @@ database, and each article is saved as soon as it is written.
 import json
 import logging
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections import Counter
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
@@ -51,6 +52,9 @@ DEFAULT_MODEL = 'claude-opus-5-5'
 TITLE_MAX_CHARS = 80
 MAX_TOPIC_CHOICES = 80    # most-used site topics offered to the writer
 MAX_TOPICS = 4            # topics kept per article
+# How each kind of source shows in the step tracker
+_ORIGIN_LABELS = {'candidate': 'page text', 'firecrawl': 'scraped page',
+                  'snippet': 'snippet only', 'static_source': 'pasted text'}
 ARTICLE_FIELDS = ['title', 'deck', 'teaser', 'summary', 'body']
 
 
@@ -255,6 +259,7 @@ class Assignment:
     source_texts: list      # for the copy check
     topics_block: str = ''  # the site's topics to choose from, or ''
     topics: dict = field(default_factory=dict)   # path -> {name, url}
+    instructions_block: str = ''   # editor's instructions, or ''
 
 
 @dataclass
@@ -317,28 +322,68 @@ def site_topic_choices(publication):
         "## Site topics\n\n"
         "The publication's website files news under these topics. Each line gives "
         "the topic's path, its name, and how many news posts were filed under it in "
-        "the last 90 days. In `topics`, pick the two to four an editor would file "
-        "this article under: the most specific topics that fit, plus a broader "
-        "section only if the article spans it. Pick by subject, not popularity.\n\n"
+        "the last 90 days. Pick the topics an editor would file this article under, "
+        "by subject, not popularity: `primary_topic` is the most specific topic that "
+        "fits best; `other_topics` holds one to three more that also fit (a broader "
+        "section only if the article spans it), or none.\n\n"
         + '\n'.join(lines))
     return block, {r.path: {'name': r.name, 'url': topic_url(r)} for r in rows}
 
 
-def make_assignment(candidate, sources, author=None, topic_choices=('', {})):
+def describe_extra_source(source):
+    """A story-lead block for a source that isn't a candidate (a URL or pasted text)."""
+    if source.origin == 'static_source':
+        return f"Pasted source: {source.title}"
+    return f"Source title: {source.title}\nURL: {source.url}"
+
+
+def instructions_block(instructions):
+    instructions = (instructions or '').strip()
+    if not instructions:
+        return ''
+    return ("## Editor's instructions\n\n"
+            "An editor on staff asked for the following. Follow it, as long as it "
+            "doesn't require stating anything the sources don't support.\n\n" + instructions)
+
+
+def make_assignment(candidates, sources, author=None, topic_choices=('', {}), instructions=None,
+                    key=None):
+    """Prompts for one article written from `sources`.
+
+    `candidates` (one or a list) are the candidates behind some of the sources;
+    any other source (a URL, pasted text) is described from the Source itself.
+    """
+    if not isinstance(candidates, (list, tuple)):
+        candidates = [candidates]
+    candidate_urls = {c.url for c in candidates}
+    extra = [s for s in sources if s.url not in candidate_urls]
+
+    leads = [describe_candidate(c) for c in candidates] + [describe_extra_source(s) for s in extra]
+    # Metadata only: a source's title can be distinctive wording, so the writer
+    # gets publisher, date and URL for attribution, not the headline
+    briefs = ['\n'.join(line for line in describe_candidate(c, include_angle=False).split('\n')
+                         if not line.startswith('Source title:')) for c in candidates]
+    briefs += [f"Pasted source from the editor" if s.origin == 'static_source' else f"URL: {s.url}"
+               for s in extra]
+    instr = instructions_block(instructions)
+
+    outline_parts = [("## Story" if len(leads) == 1 else "## Stories (combine into one article)")
+                     + "\n\n" + '\n\n'.join(leads),
+                     f"## Sources\n\n{format_sources(sources)}"]
+    if instr:
+        outline_parts.append(instr)
+    outline_parts.append("Create the outline." if len(sources) == 1 else
+                         "Create one outline for a single article drawing on all of these sources.")
     return Assignment(
-        candidate_id=candidate.id,
-        url=candidate.url,
-        outline_prompt=(f"## Story\n\n{describe_candidate(candidate)}\n\n"
-                        f"## Sources\n\n{format_sources(sources)}\n\n"
-                        "Create the outline."),
-        # Metadata only: the source title can be distinctive wording, so the
-        # writer gets publisher and date for attribution, not the headline
-        story_brief='\n'.join(line for line in describe_candidate(candidate, include_angle=False).split('\n')
-                              if not line.startswith('Source title:')),
+        candidate_id=key if key is not None else (candidates[0].id if candidates else 'article'),
+        url=candidates[0].url if candidates else (sources[0].url if sources else ''),
+        outline_prompt='\n\n'.join(outline_parts),
+        story_brief='\n\n'.join(briefs),
         author_block=author_block(author),
         source_texts=[s.text for s in sources if s.text],
         topics_block=topic_choices[0],
         topics=topic_choices[1],
+        instructions_block=instr,
     )
 
 
@@ -357,14 +402,20 @@ def write_from_outline(client, model, system, assignment, outline):
     ]
     if assignment.author_block:
         parts.append(assignment.author_block)
+    if assignment.instructions_block:
+        parts.append(assignment.instructions_block)
     schema = WRITE_SCHEMA
     if assignment.topics:
         parts.append(assignment.topics_block)
+        # A required single pick guarantees at least one topic (structured
+        # outputs can't enforce a minimum array length)
+        paths = list(assignment.topics)
         schema = {**WRITE_SCHEMA,
                   'properties': {**WRITE_SCHEMA['properties'],
-                                 'topics': {'type': 'array',
-                                            'items': {'type': 'string', 'enum': list(assignment.topics)}}},
-                  'required': WRITE_SCHEMA['required'] + ['topics']}
+                                 'primary_topic': {'type': 'string', 'enum': paths},
+                                 'other_topics': {'type': 'array',
+                                                  'items': {'type': 'string', 'enum': paths}}},
+                  'required': WRITE_SCHEMA['required'] + ['primary_topic', 'other_topics']}
     parts.append("Write the article from this outline.")
     data, used = call_json(client, model, system, '\n\n'.join(parts), schema, effort='high')
     if not data['title'].strip() or not data['body'].strip():
@@ -423,7 +474,8 @@ def produce_article(client, model, outline_system, write_system, assignment, run
         model=used,
         outline=outline,
         copy_check=copy_check,
-        topics=pick_topics(draft.get('topics') or [], assignment.topics),
+        topics=pick_topics([draft.get('primary_topic')] + list(draft.get('other_topics') or []),
+                           assignment.topics),
     )
 
 
@@ -465,19 +517,38 @@ def source_name_for(candidate):
     return (name or '')[:128] or None
 
 
-def save_article(publication, candidate, article):
-    """A NewsContent with one draft version, and the candidate marked processed."""
+def save_article(publication, candidates, article, extra_sources=()):
+    """A NewsContent with one draft version; its candidates marked processed.
+
+    `candidates` is one candidate or a list; `extra_sources` are Sources that
+    aren't candidates (URLs, pasted text), recorded in source_url so the audit
+    can find them again.
+    """
     from app import db
     from app.models import CandidateArticle, ContentVersion, NewsContent
 
-    date = candidate.published_date
+    if not isinstance(candidates, (list, tuple)):
+        candidates = [candidates]
+    entries = [f"{c.url} ({c.published_date:%Y-%m-%d})" if c.published_date else c.url
+               for c in candidates]
+    entries += [s.url for s in extra_sources]
+    first = candidates[0] if candidates else None
+    if first is not None:
+        source_name = source_name_for(first)
+    elif extra_sources and extra_sources[0].origin == 'static_source':
+        source_name = (extra_sources[0].title or '')[:128] or None
+    elif extra_sources:
+        source_name = urlparse(extra_sources[0].url).netloc.removeprefix('www.')[:128] or None
+    else:
+        source_name = None
+
     content = NewsContent(
         publication_id=publication.id,
         title=article.title[:512],
-        source_url=f"{candidate.url} ({date:%Y-%m-%d})" if date else candidate.url,
-        source_name=source_name_for(candidate),
+        source_url=' | '.join(entries) or None,
+        source_name=source_name,
         keywords=', '.join(article.keywords) or None,
-        published_date=date,
+        published_date=first.published_date if first is not None else None,
         status='staged',
         extra_data={'outline': article.outline, 'copy_check': article.copy_check,
                     'topics': article.topics},
@@ -499,16 +570,19 @@ def save_article(publication, candidate, article):
     db.session.flush()
     content.selected_version_id = version.id
 
-    # This candidate, and any duplicate of it found from another source
-    for c in CandidateArticle.query.filter(
-        CandidateArticle.publication_id == publication.id,
-        CandidateArticle.url == candidate.url,
-        CandidateArticle.status != 'processed',
-    ).all():
+    # These candidates, and any duplicate of them found from another source
+    urls = [c.url for c in candidates]
+    if urls:
+        for c in CandidateArticle.query.filter(
+            CandidateArticle.publication_id == publication.id,
+            CandidateArticle.url.in_(urls),
+            CandidateArticle.status != 'processed',
+        ).all():
+            c.status = 'processed'
+            c.news_content_id = content.id
+    for c in candidates:
         c.status = 'processed'
         c.news_content_id = content.id
-    candidate.status = 'processed'
-    candidate.news_content_id = content.id
     db.session.commit()
     return content
 
@@ -592,9 +666,7 @@ def run_candidate_writing(publication, workflow_run, author=None, client=None, l
             tracker.step(c.id, 'skipped', 'no source text could be retrieved')
         else:
             assignments.append(make_assignment(c, [source], author, topic_choices))
-            tracker.step(c.id, 'waiting', 'source: ' + {'candidate': 'page text', 'firecrawl': 'scraped page',
-                                                       'snippet': 'snippet only',
-                                                       'static_source': 'uploaded text'}.get(source.origin, source.origin))
+            tracker.step(c.id, 'waiting', 'source: ' + _ORIGIN_LABELS.get(source.origin, source.origin))
         progress()
 
     workers = max(1, min(current_app.config.get('WRITER_CONCURRENCY', 4), len(assignments) or 1))
@@ -640,3 +712,87 @@ def run_candidate_writing(publication, workflow_run, author=None, client=None, l
     tracker.flush(force=True)
     summary.progress = tracker.snapshot()
     return summary
+
+
+# --------------------------------------------------------------------------
+# One article on demand (candidate row, URL box, recipes)
+# --------------------------------------------------------------------------
+
+def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static_source_ids=(),
+                    author=None, instructions=None, client=None):
+    """Write one article from any mix of candidates, URLs and pasted sources.
+
+    Runs in the calling thread and reports each step on workflow_run (see
+    progress.py). Returns the new NewsContent; raises WritingError when no
+    source has any text or a writing step fails.
+    """
+    from app.models import CandidateArticle, StaticSource
+
+    candidates = []
+    if candidate_ids:
+        found = {c.id: c for c in CandidateArticle.query.filter(
+            CandidateArticle.id.in_(list(candidate_ids)),
+            CandidateArticle.publication_id == publication.id)}
+        candidates = [found[i] for i in candidate_ids if i in found]
+    statics = []
+    if static_source_ids:
+        found = {s.id: s for s in StaticSource.query.filter(
+            StaticSource.id.in_(list(static_source_ids)),
+            StaticSource.publication_id == publication.id)}
+        statics = [found[i] for i in static_source_ids if i in found]
+
+    labels = ([c.title or c.url for c in candidates] + list(urls) + [s.name for s in statics])
+    if not labels:
+        raise WritingError('No sources to write from')
+    label = labels[0] + (f' (+{len(labels) - 1} more source{"s" if len(labels) > 2 else ""})'
+                         if len(labels) > 1 else '')
+
+    tracker = StepTracker('writing', workflow_run)
+    tracker.add('article', label, step='sources')
+    tracker.set_summary('Writing 1 article')
+    tracker.flush(force=True)
+
+    def report(step, detail=None):
+        tracker.step('article', step, detail)
+        tracker.flush()
+
+    try:
+        # Static sources are found by their /source/<token> path
+        wanted = ([(c.url, c) for c in candidates] + [(u, None) for u in urls]
+                  + [(f'/source/{s.token}', None) for s in statics])
+        sources, missing = [], []
+        for url, cand in wanted:
+            src = source_for_url(url, cand)
+            (missing if src.origin == 'unavailable' else sources).append(src)
+        if not sources:
+            raise WritingError('No source text could be retrieved')
+        origins = Counter(s.origin for s in sources)
+        detail = ', '.join(f"{n} {_ORIGIN_LABELS.get(o, o)}" for o, n in origins.items())
+        if missing:
+            detail += f"; {len(missing)} could not be retrieved"
+        report('sources', detail)
+
+        if client is None:
+            client = make_client()
+        model = current_app.config.get('WRITER_MODEL') or DEFAULT_MODEL
+        run_words = current_app.config.get('WRITER_COPY_RUN_WORDS') or DEFAULT_RUN_WORDS
+        assignment = make_assignment(candidates, sources, author, site_topic_choices(publication),
+                                     instructions=instructions, key='article')
+        article = produce_article(client, model, build_outline_system(publication),
+                                  build_write_system(publication), assignment, run_words, report)
+        if missing:
+            note = 'Sources that could not be retrieved: ' + ', '.join(s.url for s in missing)
+            article.notes = (article.notes + '\n\n' if article.notes else '') + note
+
+        extra = [s for s in sources if s.url not in {c.url for c in candidates}]
+        content = save_article(publication, candidates, article, extra)
+    except Exception as e:
+        tracker.step('article', 'failed', str(e)[:300])
+        tracker.set_summary('Writing failed')
+        tracker.flush(force=True)
+        raise
+
+    tracker.step('article', 'saved', article.title, content_id=content.id)
+    tracker.set_summary('Article written')
+    tracker.flush(force=True)
+    return content

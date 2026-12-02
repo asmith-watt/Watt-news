@@ -97,8 +97,25 @@
         </div>
     </nav>
 
+    {% if current_publication %}
+    <section id="writing-tray" class="cd-notice cd-run has-progress hidden" aria-live="polite" aria-label="Articles being written"
+             data-url="{{ url_for('main.writing_runs', id=current_publication.id) }}" style="margin:-4px 0 20px">
+        <span id="writing-tray-spin" class="cd-spin" aria-hidden="true"></span>
+        <div class="cd-run-body">
+            <div class="cd-run-line">
+                <span class="cd-run-title">Writing now</span>
+                <span id="writing-tray-msg" class="cd-run-msg"></span>
+            </div>
+            <div id="writing-tray-runs"></div>
+        </div>
+    </section>
+    {% endif %}
+
     <div id="bulkActionBar" class="cd-bulk hidden" role="region" aria-label="Bulk actions">
         <span id="bulkSelectedCount" class="num" style="font-weight:600">0 selected</span>
+        {% if current_publication %}
+        <button onclick="openSelectionRecipe()" class="cd-btn cd-btn--sm">New recipe</button>
+        {% endif %}
         <button onclick="bulkUpdateStatus('selected')" class="cd-btn cd-btn--sm">Select</button>
         <button onclick="showBulkRejectModal()" class="cd-btn cd-btn--sm">Reject</button>
         <button onclick="bulkUpdateStatus('new')" class="cd-btn cd-btn--sm">Move back to new</button>
@@ -238,6 +255,7 @@
     </aside>
 </div>
 
+<script src="{{ url_for('static', filename='js/run-progress.js') }}"></script>
 <script>
 // ── Research run status ─────────────────────────────────────────
 // Polls the latest run: every 3s while one is queued/running, every 30s
@@ -527,6 +545,150 @@ function esc(s) {
 
 let pendingCandidateId = null;
 
+// ---- Writing now tray -------------------------------------------------------
+// Lists articles being written for this publication (any entry point, anyone),
+// with live steps from the native writer. Polls while something is running.
+const runCandidates = {};      // workflow id -> candidate ids started from this page
+let trayTimer = null;
+
+function refreshWritingTray() {
+    const tray = document.getElementById('writing-tray');
+    if (!tray) return;
+    clearTimeout(trayTimer);
+    fetch(tray.dataset.url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+        .then(r => r.json())
+        .then(data => {
+            const runs = data.runs || [];
+            renderWritingTray(runs);
+            if (runs.some(r => r.status === 'pending' || r.status === 'running')) {
+                trayTimer = setTimeout(refreshWritingTray, 3000);
+            }
+        })
+        .catch(() => { trayTimer = setTimeout(refreshWritingTray, 6000); });
+}
+
+function renderWritingTray(runs) {
+    const tray = document.getElementById('writing-tray');
+    const list = document.getElementById('writing-tray-runs');
+    tray.classList.toggle('hidden', runs.length === 0);
+    if (!runs.length) return;
+    const active = runs.filter(r => r.status === 'pending' || r.status === 'running').length;
+    const failed = runs.filter(r => r.status === 'failed').length;
+    tray.classList.toggle('is-working', active > 0);
+    tray.classList.toggle('is-done', active === 0 && failed === 0);
+    tray.classList.toggle('is-error', active === 0 && failed > 0);
+    document.getElementById('writing-tray-spin').classList.toggle('hidden', active === 0);
+    document.getElementById('writing-tray-msg').textContent =
+        active ? `${active} in progress` : 'All done';
+
+    // One <ol> per run, kept across polls so RunProgress can skip unchanged ones
+    const keep = new Set(runs.map(r => r.id));
+    list.querySelectorAll('ol[data-run]').forEach(ol => { if (!keep.has(ol.dataset.run)) ol.remove(); });
+    runs.forEach(run => {
+        let ol = list.querySelector(`ol[data-run="${run.id}"]`);
+        if (!ol) {
+            ol = document.createElement('ol');
+            ol.className = 'cd-prog';
+            ol.dataset.run = run.id;
+            list.appendChild(ol);
+        }
+        if (run.progress) {
+            RunProgress.render(ol, run.progress, {linkFor: item => `/content/${item.content_id}`});
+        } else {
+            // n8n runs report nothing until they finish
+            const label = run.type === 'content_recipe' ? 'Recipe article' : 'Article from a URL';
+            const status = run.status === 'completed' ? 'Done' : run.status === 'failed'
+                ? 'Failed' + (run.message ? ' · ' + run.message : '') : 'Writing (n8n)…';
+            ol.innerHTML = `<li class="cd-prog-item"><div class="cd-prog-head"><span class="cd-prog-label">${esc(label)}</span></div>` +
+                           `<div class="cd-prog-status">${esc(status)}</div></li>`;
+        }
+        // Rows started from this page: link to the article once it's saved
+        const saved = run.progress && (run.progress.items || []).find(i => i.step === 'saved' && i.content_id);
+        (runCandidates[run.id] || []).forEach(cid => {
+            const btn = document.getElementById(`create-btn-${cid}`);
+            if (!btn) return;
+            if (saved) {
+                const a = document.createElement('a');
+                a.href = `/content/${saved.content_id}`;
+                a.className = 'cd-btn cd-btn--sm';
+                a.textContent = 'Open article';
+                btn.replaceWith(a);
+                setStatusBadge(cid, 'processed');
+            } else if (run.status === 'failed') {
+                btn.disabled = false;
+                btn.textContent = 'Write article';
+            }
+        });
+    });
+}
+
+// ---- New recipe from the selected candidates ---------------------------------
+function openSelectionRecipe() {
+    const boxes = getSelectedCheckboxes();
+    if (!boxes.length) return;
+    const titles = boxes.map(cb => {
+        const link = document.querySelector(`#candidate-row-${cb.value} .cd-headline`);
+        return link ? link.textContent.trim() : `Candidate ${cb.value}`;
+    });
+    document.getElementById('selection-recipe-stories').innerHTML =
+        titles.map(t => `<li>${esc(t)}</li>`).join('');
+    const first = titles[0].length > 60 ? titles[0].slice(0, 57) + '…' : titles[0];
+    document.getElementById('selection-recipe-name').value =
+        titles.length > 1 ? `${first} (+${titles.length - 1})` : first;
+    document.getElementById('selection-recipe-instructions').value = '';
+    const modal = document.getElementById('selectionRecipeModal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    document.getElementById('selection-recipe-name').focus();
+}
+
+function closeSelectionRecipe() {
+    const modal = document.getElementById('selectionRecipeModal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+}
+
+function submitSelectionRecipe() {
+    const modal = document.getElementById('selectionRecipeModal');
+    const ids = getSelectedCheckboxes().map(cb => parseInt(cb.value));
+    const name = document.getElementById('selection-recipe-name').value.trim();
+    const authorEl = document.querySelector('input[name="selection_recipe_author"]:checked');
+    if (!name) { alert('Please give the recipe a name.'); return; }
+    const btn = document.getElementById('selection-recipe-submit');
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    fetch(modal.dataset.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+            name: name,
+            candidate_ids: ids,
+            author_profile_id: authorEl ? parseInt(authorEl.value) : null,
+            override_instructions: document.getElementById('selection-recipe-instructions').value.trim(),
+        }),
+    })
+    .then(r => r.json())
+    .then(data => {
+        btn.disabled = false;
+        btn.textContent = 'Write article';
+        if (!data.success) { alert('Could not start the article: ' + (data.error || 'unknown error')); return; }
+        closeSelectionRecipe();
+        runCandidates[data.workflow_id] = ids;
+        ids.forEach(cid => {
+            const b = document.getElementById(`create-btn-${cid}`);
+            if (b) { b.disabled = true; b.textContent = 'Writing…'; }
+        });
+        clearSelection();
+        refreshWritingTray();
+    })
+    .catch(err => {
+        btn.disabled = false;
+        btn.textContent = 'Write article';
+        alert('Could not start the article: ' + err);
+    });
+}
+
 function createArticle(candidateId, title) {
     pendingCandidateId = candidateId;
     const modal = document.getElementById('candidateAuthorModal');
@@ -575,7 +737,12 @@ function submitCandidateWithAuthor() {
     })
     .then(response => response.json())
     .then(data => {
-        if (data.success) {
+        if (data.success && data.native) {
+            // Native writer: the tray follows it; the row links to the article when saved
+            btn.textContent = 'Writing…';
+            runCandidates[data.workflow_id] = [candidateId];
+            refreshWritingTray();
+        } else if (data.success) {
             btn.textContent = 'Sent to writer';
             btn.className = 'cd-btn cd-btn--sm is-sent';
             setStatusBadge(candidateId, 'processed');
@@ -591,6 +758,11 @@ function submitCandidateWithAuthor() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    refreshWritingTray();
+    const recipeModal = document.getElementById('selectionRecipeModal');
+    if (recipeModal) recipeModal.addEventListener('click', function(e) {
+        if (e.target === this) closeSelectionRecipe();
+    });
     document.getElementById('candidateAuthorModal').addEventListener('click', function(e) {
         if (e.target === this) hideCandidateAuthorModal();
     });
@@ -788,6 +960,45 @@ function bulkUpdateStatus(newStatus, rejectionReason) {
 </div>
 
 <!-- Author voice dialog -->
+{% if current_publication %}
+<div id="selectionRecipeModal" class="cd cd-dialog-wrap hidden" role="dialog" aria-modal="true" aria-labelledby="selectionRecipeTitle"
+     data-url="{{ url_for('main.create_content_recipe', id=current_publication.id) }}">
+    <div class="cd-dialog">
+        <div class="cd-dialog-body">
+            <h3 id="selectionRecipeTitle">New recipe</h3>
+            <p class="cd-dialog-sub">One article written from the selected stories.</p>
+            <ul id="selection-recipe-stories" class="cd-recipe-stories"></ul>
+            <div style="margin-top:14px">
+                <label for="selection-recipe-name" class="cd-label">Name</label>
+                <input type="text" id="selection-recipe-name" class="cd-input">
+            </div>
+            {% if author_profiles %}
+            <div style="margin-top:14px">
+                <span class="cd-label">Author voice</span>
+                <div style="display:grid; gap:8px; max-height:200px; overflow-y:auto">
+                    {% for profile in author_profiles %}
+                    <label class="cd-voice">
+                        <input type="radio" name="selection_recipe_author" value="{{ profile.id }}" {% if profile.is_default %}checked{% endif %}>
+                        <span style="min-width:0"><span style="font-weight:600">{{ profile.name }}</span>{% if profile.is_default %}<span class="cd-tag">Default</span>{% endif %}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+            <div style="margin-top:14px">
+                <label for="selection-recipe-instructions" class="cd-label">Instructions for the writer <span class="cd-muted">(optional)</span></label>
+                <textarea id="selection-recipe-instructions" rows="3" class="cd-textarea"
+                          placeholder="For example: lead with the regulatory angle and keep it under 600 words"></textarea>
+            </div>
+        </div>
+        <div class="cd-dialog-foot">
+            <button onclick="closeSelectionRecipe()" class="cd-btn cd-btn--quiet">Cancel</button>
+            <button onclick="submitSelectionRecipe()" id="selection-recipe-submit" class="cd-btn cd-btn--solid">Write article</button>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div id="candidateAuthorModal" class="cd cd-dialog-wrap hidden" role="dialog" aria-modal="true" aria-labelledby="candidateAuthorModalTitle">
     <div class="cd-dialog">
         <div class="cd-dialog-body">

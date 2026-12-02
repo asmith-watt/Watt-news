@@ -1305,6 +1305,75 @@ def sync_site_topics():
         return {'error': str(e)}
 
 
+def start_article_job(publication, workflow_type, triggered_by_id=None, candidate_ids=(), urls=(),
+                      static_source_ids=(), author_profile_id=None, instructions=None):
+    """Create a WorkflowRun and queue the native writer for one article."""
+    run = WorkflowRun(
+        id=str(uuid.uuid4()),
+        publication_id=publication.id,
+        triggered_by_id=triggered_by_id,
+        workflow_type=workflow_type,
+        status='pending',
+        message='Queued',
+    )
+    db.session.add(run)
+    db.session.commit()
+    write_article_job.delay(run.id, {
+        'candidate_ids': list(candidate_ids),
+        'urls': list(urls),
+        'static_source_ids': list(static_source_ids),
+        'author_profile_id': author_profile_id,
+        'instructions': instructions,
+    })
+    return run
+
+
+@celery.task(name='app.tasks.write_article_job', time_limit=900, soft_time_limit=840)
+def write_article_job(workflow_run_id, spec):
+    """Native writer, one article on demand: a candidate's Write article button,
+    the dashboard URL box, or a recipe. Steps show on the WorkflowRun."""
+    from app.writing.writer import run_article_job
+
+    run = WorkflowRun.query.get(workflow_run_id)
+    if not run:
+        logger.error(f"Article workflow run {workflow_run_id} not found")
+        return {'error': 'workflow run not found'}
+    author_id = spec.get('author_profile_id')
+    author = AuthorProfile.query.filter_by(id=author_id, publication_id=run.publication_id).first() \
+        if author_id else None
+
+    run.status = 'running'
+    db.session.commit()
+    try:
+        content = run_article_job(
+            run.publication, run,
+            candidate_ids=spec.get('candidate_ids') or [],
+            urls=spec.get('urls') or [],
+            static_source_ids=spec.get('static_source_ids') or [],
+            author=author,
+            instructions=spec.get('instructions'),
+        )
+        run.status = 'completed'
+        result = {'status': 'completed', 'content_id': content.id}
+    except SoftTimeLimitExceeded:
+        db.session.rollback()
+        run.status = 'failed'
+        run.message = 'Timed out writing the article'
+        result = {'status': 'failed'}
+    except Exception as e:
+        logger.error(f"Article job {workflow_run_id} failed: {e}", exc_info=True)
+        db.session.rollback()
+        run.status = 'failed'
+        # Keep the step tracker (it shows where it failed) when there is one
+        from app.writing.progress import PREFIX
+        if not (run.message or '').startswith(PREFIX):
+            run.message = str(e)
+        result = {'status': 'failed', 'error': str(e)}
+    run.completed_at = datetime.utcnow()
+    db.session.commit()
+    return result
+
+
 def start_native_writing(publication, author_profile_id=None, triggered_by_id=None):
     """Create a candidate-writing WorkflowRun and queue the native writer."""
     run = WorkflowRun(
