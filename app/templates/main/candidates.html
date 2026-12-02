@@ -53,6 +53,7 @@
         <form id="research-form" method="POST" action="{{ url_for('main.trigger_research', id=current_publication.id) }}"
               data-status-url="{{ url_for('main.research_status', id=current_publication.id) }}"
               data-publication-name="{{ current_publication.name }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="cd-btn" id="research-btn">
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
                 Run research

@@ -17,6 +17,18 @@ class Config:
     SQLALCHEMY_DATABASE_URI = database_url
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
+    # Session and CSRF hardening. Cookies stay first-party (SameSite=Lax) and,
+    # on Heroku (DYNO is set), HTTPS-only; local http development still works.
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    REMEMBER_COOKIE_SAMESITE = 'Lax'
+    SESSION_COOKIE_SECURE = bool(os.environ.get('DYNO'))
+    REMEMBER_COOKIE_SECURE = bool(os.environ.get('DYNO'))
+    SESSION_COOKIE_HTTPONLY = True
+    REMEMBER_COOKIE_HTTPONLY = True
+    # CSRF tokens last as long as the login session, so a page left open for
+    # hours still works (the token is bound to the session either way)
+    WTF_CSRF_TIME_LIMIT = None
+
     # API Configuration
     N8N_API_KEY = os.environ.get('N8N_API_KEY')
     CMS_API_URL = os.environ.get('CMS_API_URL')

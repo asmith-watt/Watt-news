@@ -3,6 +3,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from flask_login import LoginManager
+from flask_wtf.csrf import CSRFProtect
 from markupsafe import Markup
 import markdown
 from config import Config
@@ -10,6 +11,11 @@ from config import Config
 db = SQLAlchemy()
 migrate = Migrate()
 login_manager = LoginManager()
+csrf = CSRFProtect()
+
+# Blueprints that authenticate without cookies, so CSRF tokens don't apply:
+# the n8n API (X-API-Key) and the Mailgun inbound webhook (HMAC signature)
+CSRF_EXEMPT_BLUEPRINTS = ('api', 'inbound')
 
 
 def create_app(config_class=Config):
@@ -22,6 +28,9 @@ def create_app(config_class=Config):
     db.init_app(app)
     migrate.init_app(app, db)
     login_manager.init_app(app)
+    # Every cookie-authenticated POST needs a CSRF token: forms carry it in a
+    # hidden field, page scripts send it as an X-CSRFToken header (base.html)
+    csrf.init_app(app)
     login_manager.login_view = 'auth.login'
     login_manager.login_message = 'Please log in to access this page.'
 
@@ -60,6 +69,28 @@ def create_app(config_class=Config):
     app.register_blueprint(api_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(newsletter_bp)
+
+    for name in CSRF_EXEMPT_BLUEPRINTS:
+        if name in app.blueprints:
+            csrf.exempt(app.blueprints[name])
+
+    from flask_wtf.csrf import CSRFError
+
+    @app.errorhandler(CSRFError)
+    def handle_csrf_error(e):
+        """A missing or stale token: say so in the shape the caller expects."""
+        from flask import flash, jsonify, redirect, request
+        message = 'This page is out of date. Reload it and try again.'
+        if request.is_json or request.accept_mimetypes.best == 'application/json' \
+                or request.headers.get('X-CSRFToken') is not None:
+            return jsonify({'error': message}), 400
+        flash(message, 'error')
+        # Back to the page the form was on, but never off-site (on a forged
+        # cross-site POST the referrer is the attacker's page)
+        from urllib.parse import urlparse
+        ref = urlparse(request.referrer or '')
+        same_site = ref.netloc == request.host and ref.scheme in ('http', 'https')
+        return redirect(request.referrer if same_site else '/')
 
     # Register CLI commands
     from app.cli import register_commands

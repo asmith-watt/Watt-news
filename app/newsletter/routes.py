@@ -1,7 +1,6 @@
 from datetime import datetime, date
 from flask import render_template, redirect, url_for, flash, request, jsonify, current_app
 from flask_login import login_required, current_user
-from flask_wtf.csrf import generate_csrf
 from app import db
 from app.models import (
     Publication, NewsContent, Newsletter, NewsletterTemplate, NewsletterItem
@@ -62,8 +61,7 @@ def new():
             return render_template('newsletter/new.html',
                                    title='New Newsletter',
                                    current_publication=current_publication,
-                                   templates=templates,
-                                   csrf_token=generate_csrf())
+                                   templates=templates)
 
         template = NewsletterTemplate.query.get(template_id)
         if not template or template.publication_id != current_publication.id:
@@ -92,8 +90,7 @@ def new():
     return render_template('newsletter/new.html',
                            title='New Newsletter',
                            current_publication=current_publication,
-                           templates=templates,
-                           csrf_token=generate_csrf())
+                           templates=templates)
 
 
 @bp.route('/<int:id>/edit')

@@ -12,7 +12,7 @@
 
         {% if templates %}
         <form method="POST" action="{{ url_for('newsletter.new', publication_id=current_publication.id) }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
             <div class="mb-4">
                 <label for="name" class="block text-gray-700 font-bold mb-2">Newsletter Name</label>
