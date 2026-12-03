@@ -32,7 +32,7 @@
         </div>
         {% if not content.pushed_to_cms %}
         <div class="cd-proof-actions">
-            <button onclick="showApproveModal()" class="cd-btn cd-btn--select">Approve</button>
+            <button onclick="showApproveModal()" class="cd-btn cd-btn--soft">Approve</button>
             <button onclick="showRejectModal()" class="cd-btn cd-btn--reject">Reject</button>
             {% if content.versions|length == 0 %}
             <button onclick="pushToCMS()" class="cd-btn cd-btn--solid">Send to CMS</button>
@@ -85,6 +85,7 @@
         </div>
         <div id="auditStatus" class="cd-notice hidden" style="margin:8px 0" role="status"></div>
 
+        <div class="cd-sheet">
         <nav class="cd-vtabs" aria-label="Drafts">
             {% for version in content.versions %}
             <button onclick="selectVersionTab({{ version.id }})"
@@ -137,8 +138,9 @@
                 </div>
             </div>
 
+            <div class="cd-sheet-body">
             <!-- Save/Cancel bar (hidden until edit mode) -->
-            <div id="edit-bar-{{ version.id }}" class="cd-editbar hidden">
+            <div id="edit-bar-{{ version.id }}" class="cd-editbar hidden" style="margin:0 0 18px">
                 <span>You're editing this draft.</span>
                 <div class="cd-row">
                     <button onclick="cancelEdit({{ version.id }})" class="cd-btn cd-btn--sm cd-btn--quiet">Cancel</button>
@@ -176,7 +178,7 @@
             {% endif %}
 
             <!-- Deck -->
-            <div id="deck-block-{{ version.id }}" style="margin-top:22px;{% if not version.deck %} display:none{% endif %}">
+            <div id="deck-block-{{ version.id }}" class="cd-sheet-first" style="{% if not version.deck %}display:none{% endif %}">
                 <div class="version-display-{{ version.id }}">
                     <p class="cd-deck">{{ version.deck or '' }}</p>
                 </div>
@@ -257,15 +259,17 @@
                     <div id="patched-draft-{{ version.id }}" class="cd-article" style="font-size:16px"></div>
                 </div>
             </div>
+            </div>
         </div>
         {% endfor %}
+        </div>
     </section>
     {% else %}
     <!-- Older articles without drafts -->
-    <section style="margin-top:28px">
+    <section class="cd-sheet" style="margin-top:28px"><div class="cd-sheet-body">
         {% if content.deck %}<p class="cd-deck">{{ content.deck }}</p>{% endif %}
         {% if content.content %}
-        <div class="cd-article" style="margin-top:22px">
+        <div class="cd-article" {% if content.deck %}style="margin-top:22px"{% endif %}>
             {{ content.content|markdown }}
         </div>
         {% endif %}
@@ -278,7 +282,7 @@
         {% if content.notes %}
         {{ writer_notes(content.notes) }}
         {% endif %}
-    </section>
+    </div></section>
     {% endif %}
 
     <footer class="cd-facts">
