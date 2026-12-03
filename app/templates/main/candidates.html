@@ -78,30 +78,9 @@
     </div>
     {% endif %}
 
-    <nav class="cd-bar" aria-label="Filter candidates">
-        <div class="cd-tabs">
-            {% for key, label in [('new', 'New'), ('selected', 'Selected'), ('rejected', 'Rejected'), ('processed', 'Sent to writer'), ('all', 'All')] %}
-            <a href="{{ url_for('main.candidates', publication_id=current_publication.id if current_publication else None, status=key, coverage=coverage) }}"
-               class="cd-tab {% if status == key %}is-active{% endif %}"
-               {% if status == key %}aria-current="page"{% endif %}>{{ label }}</a>
-            {% endfor %}
-        </div>
-        <div class="cd-filter">
-            <label for="coverage-select">House coverage</label>
-            <select id="coverage-select" onchange="window.location.href=this.value" class="cd-select {% if coverage %}is-set{% endif %}">
-                <option value="{{ url_for('main.candidates', publication_id=current_publication.id if current_publication else None, status=status, sort=sort, direction=direction, min_score=min_score if min_score else None) }}"
-                        {% if not coverage %}selected{% endif %}>Any</option>
-                {% for key, label in coverage_filters.items() %}
-                <option value="{{ url_for('main.candidates', publication_id=current_publication.id if current_publication else None, status=status, sort=sort, direction=direction, min_score=min_score if min_score else None, coverage=key) }}"
-                        {% if coverage == key %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-        </div>
-    </nav>
-
     {% if current_publication %}
     <section id="writing-tray" class="cd-notice cd-run has-progress hidden" aria-live="polite" aria-label="Articles being written"
-             data-url="{{ url_for('main.writing_runs', id=current_publication.id) }}" style="margin:-4px 0 20px">
+             data-url="{{ url_for('main.writing_runs', id=current_publication.id) }}" style="margin:0 0 16px">
         <span id="writing-tray-spin" class="cd-spin" aria-hidden="true"></span>
         <div class="cd-run-body">
             <div class="cd-run-line">
@@ -123,6 +102,27 @@
         <button onclick="bulkUpdateStatus('new')" class="cd-btn cd-btn--sm">Move back to new</button>
         <button onclick="clearSelection()" class="cd-bulk-clear">Clear selection</button>
     </div>
+
+    <nav class="cd-bar" aria-label="Filter candidates">
+        <div class="cd-tabs">
+            {% for key, label in [('new', 'New'), ('selected', 'Selected'), ('rejected', 'Rejected'), ('processed', 'Sent to writer'), ('all', 'All')] %}
+            <a href="{{ url_for('main.candidates', publication_id=current_publication.id if current_publication else None, status=key, coverage=coverage) }}"
+               class="cd-tab {% if status == key %}is-active{% endif %}"
+               {% if status == key %}aria-current="page"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </div>
+        <div class="cd-filter">
+            <label for="coverage-select">House coverage</label>
+            <select id="coverage-select" onchange="window.location.href=this.value" class="cd-select {% if coverage %}is-set{% endif %}">
+                <option value="{{ url_for('main.candidates', publication_id=current_publication.id if current_publication else None, status=status, sort=sort, direction=direction, min_score=min_score if min_score else None) }}"
+                        {% if not coverage %}selected{% endif %}>Any</option>
+                {% for key, label in coverage_filters.items() %}
+                <option value="{{ url_for('main.candidates', publication_id=current_publication.id if current_publication else None, status=status, sort=sort, direction=direction, min_score=min_score if min_score else None, coverage=key) }}"
+                        {% if coverage == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    </nav>
 
     <div class="cd-panel">
         {% if candidates.items %}
@@ -153,8 +153,7 @@
                                aria-label="Select {{ (item.title or item.url)[:60] }}">
                     </td>
                     <td title="Keyword {{ '%.0f'|format(item.keyword_score or 0) }}, recency {{ '%.0f'|format(item.recency_score or 0) }}, source weight {{ item.source_weight or 0 }}">
-                        <span class="cd-score num">{{ "%.0f"|format(score) }}</span>
-                        <span class="cd-meter {% if score >= 60 %}is-high{% elif score < 30 %}is-low{% endif %}" aria-hidden="true"><i style="width: {{ [score, 100]|min }}%"></i></span>
+                        <span class="cd-score num {% if score >= 60 %}is-high{% elif score < 30 %}is-low{% endif %}">{{ "%.0f"|format(score) }}</span>
                     </td>
                     <td>
                         <div class="cd-story">
@@ -204,7 +203,7 @@
                             {% if item.status != 'processed' %}
                             <button id="create-btn-{{ item.id }}"
                                     onclick="createArticle({{ item.id }}, '{{ (item.title or item.url)[:80] | e }}')"
-                                    class="cd-btn cd-btn--sm cd-btn--solid">Write article</button>
+                                    class="cd-btn cd-btn--sm cd-btn--soft">Write article</button>
                             {% endif %}
                         </div>
                     </td>

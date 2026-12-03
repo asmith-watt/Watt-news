@@ -47,15 +47,15 @@
         </div>
         {% if current_publication %}
         <div class="cd-row">
-            <button onclick="openRecipeModal()" class="cd-btn cd-btn--solid">New recipe</button>
+            <button onclick="openRecipeModal()" class="cd-btn">New recipe</button>
         </div>
         {% endif %}
     </header>
 
     {% if current_publication %}
-    <div class="cd-card cd-card-pad" style="margin-bottom:16px">
+    <div class="cd-card cd-compose">
         <label for="source-url-input" class="cd-label">Write an article from a link</label>
-        <div class="cd-row" style="flex-wrap:nowrap">
+        <div class="cd-row cd-compose-row">
             <input type="url" id="source-url-input" class="cd-input" placeholder="Paste the source article's URL"
                    onkeydown="if (event.key === 'Enter') showAuthorModal('url')">
             <button onclick="showAuthorModal('url')" class="cd-btn cd-btn--solid">Write article</button>
