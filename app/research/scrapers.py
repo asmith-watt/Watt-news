@@ -16,6 +16,8 @@ import feedparser
 import requests
 from flask import current_app
 
+from app.text import plain_text
+
 logger = logging.getLogger(__name__)
 
 _PDF_TEXT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pdf_text.py')
@@ -29,6 +31,11 @@ class DiscoveredItem:
     author: Optional[str] = None
     published_date: Optional[datetime] = None
     metadata: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        # Feeds and scraped teasers often carry HTML; candidates store plain text.
+        if self.snippet:
+            self.snippet = plain_text(self.snippet) or None
 
 
 def parse_google_news_date(value: Optional[str]) -> Optional[datetime]:

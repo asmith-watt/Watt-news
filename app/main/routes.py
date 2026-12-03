@@ -6,6 +6,7 @@ from app import db
 from app.models import NewsContent, Publication, WorkflowRun, ContentVersion, VersionAudit, PatchedVersion, VersionRevision, CandidateArticle, WeeklyBriefing, AuthorProfile, NewsSource, ContentRecipe, StaticSource
 from app.main import bp
 from app.publication_context import resolve_publication_id
+from app.text import plain_text
 import requests
 
 
@@ -1477,7 +1478,7 @@ def candidate_detail(id):
         'id': candidate.id,
         'url': candidate.url,
         'title': candidate.title,
-        'snippet': candidate.snippet,
+        'snippet': plain_text(candidate.snippet),
         'author': candidate.author,
         'published_date': candidate.published_date.isoformat() if candidate.published_date else None,
         'relevance_score': candidate.relevance_score,

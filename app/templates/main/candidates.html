@@ -162,8 +162,9 @@
                                onclick="showDetail({{ item.id }})" class="cd-info" title="Details" aria-label="Show details">
                                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.25v3.5M8 5.1v.1" stroke-linecap="round"/></svg>
                             </button>
-                            {% if item.snippet %}
-                            <p class="cd-snippet">{{ item.snippet }}</p>
+                            {% set snippet = item.snippet|plain_text %}
+                            {% if snippet %}
+                            <p class="cd-snippet">{{ snippet }}</p>
                             {% endif %}
                             {% if item.status == 'rejected' %}
                                 {% set reject_reason = item.rejection_reason or (item.extra_metadata.get('triage_reasoning') if item.extra_metadata else None) %}

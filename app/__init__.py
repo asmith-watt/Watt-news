@@ -105,6 +105,9 @@ def create_app(config_class=Config):
             return ''
         return Markup(markdown.markdown(text, extensions=['nl2br', 'fenced_code', 'tables']))
 
+    from app.text import plain_text
+    app.add_template_filter(plain_text, 'plain_text')
+
     return app
 
 
