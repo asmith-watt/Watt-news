@@ -1,95 +1,58 @@
 {% extends "base.html" %}
 
+{% macro field(f, help=None) %}
+<div class="cd-field">
+    {{ f.label(class="cd-label") }}
+    {{ f(class="cd-input", **kwargs) }}
+    {% for error in f.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+    {% if help %}<p class="cd-help">{{ help }}</p>{% endif %}
+</div>
+{% endmacro %}
+
 {% block content %}
-<div class="max-w-2xl mx-auto">
-    <div class="mb-4">
-        <a href="{{ url_for('admin.users') }}" class="text-blue-600 hover:underline">&larr; Back to Users</a>
-    </div>
+<div class="cd cd-narrow">
+    <a href="{{ url_for('admin.users') }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Users
+    </a>
 
-    <div class="bg-white shadow-md rounded-lg p-8">
-        <h1 class="text-2xl font-bold mb-6">{% if user %}Edit{% else %}New{% endif %} User</h1>
+    <header class="cd-head">
+        <h1 class="cd-title">{% if user %}Edit user{% else %}New user{% endif %}</h1>
+    </header>
 
+    <div class="cd-card cd-form-card">
         <form method="POST" action="">
             {{ form.hidden_tag() }}
 
-            <div class="mb-4">
-                {{ form.username.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.username(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.username.errors %}
-                    {% for error in form.username.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-            </div>
+            <fieldset class="cd-fieldset">
+                <legend>Account</legend>
+                <p class="cd-fieldset-sub">How this person signs in.</p>
+                <div class="cd-grid-2">
+                    {{ field(form.username) }}
+                    {{ field(form.email) }}
+                </div>
+                <div class="cd-grid-2">
+                    {{ field(form.password, help='Leave blank to keep the current password.' if user else None) }}
+                    {{ field(form.password2) }}
+                </div>
+            </fieldset>
 
-            <div class="mb-4">
-                {{ form.email.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.email(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.email.errors %}
-                    {% for error in form.email.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-            </div>
-
-            <div class="mb-4">
-                {{ form.password.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.password(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.password.errors %}
-                    {% for error in form.password.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                {% if user %}
-                <p class="text-gray-500 text-sm mt-1">Leave blank to keep current password</p>
-                {% endif %}
-            </div>
-
-            <div class="mb-4">
-                {{ form.password2.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.password2(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.password2.errors %}
-                    {% for error in form.password2.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-            </div>
-
-            <div class="mb-4">
-                {{ form.roles.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.roles(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", size=5) }}
-                {% if form.roles.errors %}
-                    {% for error in form.roles.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">Hold Ctrl/Cmd to select multiple</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.publications.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.publications(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", size=5) }}
-                {% if form.publications.errors %}
-                    {% for error in form.publications.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">Hold Ctrl/Cmd to select multiple</p>
-            </div>
-
-            <div class="mb-6">
-                <label class="flex items-center">
-                    {{ form.is_active(class="mr-2") }}
-                    <span class="text-gray-700 font-bold">{{ form.is_active.label.text }}</span>
+            <fieldset class="cd-fieldset">
+                <legend>Access</legend>
+                <p class="cd-fieldset-sub">Hold Ctrl or Cmd to select more than one.</p>
+                <div class="cd-grid-2">
+                    {{ field(form.roles, size=5) }}
+                    {{ field(form.publications, size=5) }}
+                </div>
+                <label class="cd-checkline">
+                    {{ form.is_active() }}
+                    <span>{{ form.is_active.label.text }}</span>
                 </label>
-            </div>
+            </fieldset>
 
-            <div class="flex space-x-2">
-                {{ form.submit(class="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 cursor-pointer") }}
-                <a href="{{ url_for('admin.users') }}"
-                   class="px-6 py-2 bg-gray-300 text-gray-700 rounded hover:bg-gray-400">
-                    Cancel
-                </a>
+            <div class="cd-form-actions">
+                <a href="{{ url_for('admin.users') }}" class="cd-btn cd-btn--quiet">Cancel</a>
+                {{ form.submit(class="cd-btn cd-btn--solid") }}
             </div>
         </form>
     </div>

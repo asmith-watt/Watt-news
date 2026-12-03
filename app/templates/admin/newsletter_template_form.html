@@ -1,143 +1,105 @@
 {% extends "base.html" %}
 
-{% block content %}
-<div class="max-w-2xl mx-auto">
-    <div class="mb-4">
-        <a href="{{ url_for('admin.newsletter_templates', pub_id=publication.id) }}" class="text-blue-600 hover:underline">&larr; Back to Templates</a>
+{% macro field(f, help=None) %}
+<div class="cd-field">
+    {{ f.label(class="cd-label") }}
+    {{ f(class="cd-input", **kwargs) }}
+    {% for error in f.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+    {% if help %}<p class="cd-help">{{ help }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro color_field(f, picker_id, input_id, fallback) %}
+<div class="cd-field">
+    {{ f.label(class="cd-label", for=input_id) }}
+    <div class="flex items-center gap-2">
+        <input type="color" id="{{ picker_id }}"
+               value="{{ f.data or fallback }}"
+               onchange="document.getElementById('{{ input_id }}').value = this.value"
+               aria-label="Pick {{ f.label.text|lower }}"
+               style="width:42px; height:38px; flex:none; padding:3px; cursor:pointer; background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--radius)">
+        {{ f(id=input_id, class="cd-input", style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace") }}
     </div>
+    {% for error in f.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+</div>
+{% endmacro %}
 
-    <div class="bg-white shadow-md rounded-lg p-8">
-        <h1 class="text-2xl font-bold mb-6">{% if template %}Edit{% else %}New{% endif %} Newsletter Template</h1>
-        <p class="text-gray-600 mb-6">Publication: <strong>{{ publication.name }}</strong></p>
+{% block content %}
+<div class="cd cd-narrow">
+    <a href="{{ url_for('admin.newsletter_templates', pub_id=publication.id) }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Newsletter templates
+    </a>
 
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">{% if template %}Edit newsletter template{% else %}New newsletter template{% endif %}</h1>
+            <div class="cd-sub"><span>{{ publication.name }}</span></div>
+        </div>
+    </header>
+
+    <div class="cd-card cd-form-card">
         <form method="POST" action="">
             {{ form.hidden_tag() }}
 
-            <div class="mb-4">
-                {{ form.name.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.name(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% for error in form.name.errors %}
-                <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                {% endfor %}
-            </div>
-
-            <div class="mb-4">
-                {{ form.header_html.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.header_html(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm", rows="6") }}
-                <p class="text-gray-500 text-sm mt-1">Raw HTML that appears at the top of every newsletter.</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.footer_html.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.footer_html(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm", rows="6") }}
-                <p class="text-gray-500 text-sm mt-1">Raw HTML that appears at the bottom of every newsletter.</p>
-            </div>
-
-            <div class="grid grid-cols-2 gap-4 mb-4">
-                <div>
-                    {{ form.primary_color.label(class="block text-gray-700 font-bold mb-2") }}
-                    <div class="flex items-center space-x-2">
-                        <input type="color" id="primary-color-picker"
-                               value="{{ form.primary_color.data or '#1a2b3c' }}"
-                               onchange="document.getElementById('primary_color').value = this.value"
-                               class="w-10 h-10 rounded border cursor-pointer">
-                        {{ form.primary_color(id="primary_color", class="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono") }}
-                    </div>
+            <fieldset class="cd-fieldset">
+                <legend>Layout</legend>
+                <p class="cd-fieldset-sub">The HTML and colours wrapped around every newsletter.</p>
+                {{ field(form.name) }}
+                <div class="cd-field">
+                    {{ form.header_html.label(class="cd-label") }}
+                    {{ form.header_html(class="cd-textarea is-code", rows="6") }}
+                    {% for error in form.header_html.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+                    <p class="cd-help">Raw HTML that appears at the top of every newsletter.</p>
                 </div>
-                <div>
-                    {{ form.secondary_color.label(class="block text-gray-700 font-bold mb-2") }}
-                    <div class="flex items-center space-x-2">
-                        <input type="color" id="secondary-color-picker"
-                               value="{{ form.secondary_color.data or '#f5f5f5' }}"
-                               onchange="document.getElementById('secondary_color').value = this.value"
-                               class="w-10 h-10 rounded border cursor-pointer">
-                        {{ form.secondary_color(id="secondary_color", class="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono") }}
-                    </div>
+                <div class="cd-field">
+                    {{ form.footer_html.label(class="cd-label") }}
+                    {{ form.footer_html(class="cd-textarea is-code", rows="6") }}
+                    {% for error in form.footer_html.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+                    <p class="cd-help">Raw HTML that appears at the bottom of every newsletter.</p>
                 </div>
-            </div>
+                <div class="cd-grid-2">
+                    {{ color_field(form.primary_color, 'primary-color-picker', 'primary_color', '#1a2b3c') }}
+                    {{ color_field(form.secondary_color, 'secondary-color-picker', 'secondary_color', '#f5f5f5') }}
+                </div>
+                {{ field(form.max_articles, type="number", min="1", max="50") }}
+                <div class="cd-field">
+                    <label class="cd-checkline">
+                        {{ form.include_intro() }}
+                        <span>{{ form.include_intro.label.text }}</span>
+                    </label>
+                    <p class="cd-help" style="margin-left:26px">Newsletters get an editable intro paragraph.</p>
+                </div>
+            </fieldset>
 
-            <div class="mb-4">
-                {{ form.max_articles.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.max_articles(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", type="number", min="1", max="50") }}
-                {% for error in form.max_articles.errors %}
-                <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                {% endfor %}
-            </div>
+            <fieldset class="cd-fieldset">
+                <legend>Sponsy ad slots</legend>
+                <p class="cd-fieldset-sub">For each slot, an ad block is used if set; otherwise the placement.</p>
 
-            <!-- Sponsy Ad Slots -->
-            <div class="mb-6 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <h3 class="text-lg font-bold text-gray-800 mb-4">Sponsy Ad Slots</h3>
-
-                <h4 class="text-md font-semibold text-gray-700 mb-2">Top Ad Position</h4>
-                <div class="mb-4">
-                    {{ form.sponsy_top_ad_block_id.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.sponsy_top_ad_block_id(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                    {% for error in form.sponsy_top_ad_block_id.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                    <p class="text-gray-500 text-sm mt-1">Ad block for the ad shown after the intro, before articles. Preferred over placement.</p>
+                <p class="cd-label" style="margin-top:4px">Top ad, after the intro and before the articles</p>
+                <div class="cd-grid-2">
+                    {{ field(form.sponsy_top_ad_block_id, help='Preferred over the placement.') }}
+                    {{ field(form.sponsy_top_placement_id, help='Used when no ad block is set.') }}
                 </div>
 
-                <div class="mb-4">
-                    {{ form.sponsy_top_placement_id.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.sponsy_top_placement_id(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                    {% for error in form.sponsy_top_placement_id.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                    <p class="text-gray-500 text-sm mt-1">Placement for the top ad. Used as fallback if no ad block is set.</p>
+                <p class="cd-label" style="margin-top:6px">Mid-content ad</p>
+                <div class="cd-grid-2">
+                    {{ field(form.sponsy_mid_ad_block_id, help='Preferred over the placement.') }}
+                    {{ field(form.sponsy_mid_placement_id, help='Used when no ad block is set.') }}
                 </div>
+                {{ field(form.sponsy_mid_position, help='Insert the mid-content ad after this article number. For example, 3 puts it after the third article.', type="number", min="1", max="50") }}
+            </fieldset>
 
-                <hr class="my-4 border-gray-200">
-                <h4 class="text-md font-semibold text-gray-700 mb-2">Mid-Content Ad Position</h4>
-                <div class="mb-4">
-                    {{ form.sponsy_mid_ad_block_id.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.sponsy_mid_ad_block_id(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                    {% for error in form.sponsy_mid_ad_block_id.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                    <p class="text-gray-500 text-sm mt-1">Ad block for the mid-content ad. Preferred over placement.</p>
-                </div>
-
-                <div class="mb-4">
-                    {{ form.sponsy_mid_placement_id.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.sponsy_mid_placement_id(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                    {% for error in form.sponsy_mid_placement_id.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                    <p class="text-gray-500 text-sm mt-1">Placement for the mid-content ad. Used as fallback if no ad block is set.</p>
-                </div>
-
-                <div class="mb-4">
-                    {{ form.sponsy_mid_position.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.sponsy_mid_position(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", type="number", min="1", max="50") }}
-                    {% for error in form.sponsy_mid_position.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                    <p class="text-gray-500 text-sm mt-1">Insert the mid-content ad after this article number (e.g., 3 = after the 3rd article).</p>
-                </div>
-            </div>
-
-            <div class="mb-4">
-                <label class="flex items-center">
-                    {{ form.include_intro(class="mr-2") }}
-                    <span class="text-gray-700 font-bold">{{ form.include_intro.label.text }}</span>
-                </label>
-                <p class="text-gray-500 text-sm mt-1 ml-6">When enabled, newsletters will show an editable intro paragraph.</p>
-            </div>
-
-            <div class="mb-6">
-                <label class="flex items-center">
-                    {{ form.is_active(class="mr-2") }}
-                    <span class="text-gray-700 font-bold">{{ form.is_active.label.text }}</span>
+            <div class="cd-field">
+                <label class="cd-checkline">
+                    {{ form.is_active() }}
+                    <span>{{ form.is_active.label.text }}</span>
                 </label>
             </div>
 
-            <div class="flex space-x-2">
-                {{ form.submit(class="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 cursor-pointer") }}
-                <a href="{{ url_for('admin.newsletter_templates', pub_id=publication.id) }}"
-                   class="px-6 py-2 bg-gray-300 text-gray-700 rounded hover:bg-gray-400">
-                    Cancel
-                </a>
+            <div class="cd-form-actions">
+                <a href="{{ url_for('admin.newsletter_templates', pub_id=publication.id) }}" class="cd-btn cd-btn--quiet">Cancel</a>
+                {{ form.submit(class="cd-btn cd-btn--solid") }}
             </div>
         </form>
     </div>

@@ -1,43 +1,35 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="max-w-md mx-auto mt-10">
-    <div class="bg-white shadow-md rounded-lg p-8">
-        <h1 class="text-2xl font-bold mb-6 text-center">Sign In</h1>
+<div class="cd cd-auth">
+    <div class="cd-auth-brand"><span><img src="https://www.wattglobalmedia.com/wp-content/uploads/2024/03/WATT-Logo.svg" alt="WATT"></span></div>
+    <div class="cd-card">
+        <h1 class="cd-auth-title">Sign in</h1>
+        <p class="cd-auth-sub">Sign in to the WATT content desk.</p>
         <form method="POST" action="">
             {{ form.hidden_tag() }}
-            <div class="mb-4">
-                {{ form.username.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.username(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.username.errors %}
-                    {% for error in form.username.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
+            <div class="cd-field">
+                {{ form.username.label(class="cd-label") }}
+                {{ form.username(class="cd-input", autocomplete="username") }}
+                {% for error in form.username.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
             </div>
-            <div class="mb-4">
-                {{ form.password.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.password(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.password.errors %}
-                    {% for error in form.password.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
+            <div class="cd-field">
+                {{ form.password.label(class="cd-label") }}
+                {{ form.password(class="cd-input", autocomplete="current-password") }}
+                {% for error in form.password.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
             </div>
-            <div class="mb-6 flex items-center justify-between">
-                <label class="flex items-center">
-                    {{ form.remember_me(class="mr-2") }}
-                    <span class="text-gray-700">{{ form.remember_me.label.text }}</span>
+            <div class="cd-row" style="justify-content:space-between; margin-top:4px">
+                <label class="cd-checkline">
+                    {{ form.remember_me() }}
+                    <span>Remember me</span>
                 </label>
-                <a href="{{ url_for('auth.forgot_password') }}" class="text-sm text-blue-600 hover:underline">Forgot password?</a>
+                <a href="{{ url_for('auth.forgot_password') }}" class="cd-link" style="font-size:13px">Forgot password?</a>
             </div>
-            <div>
-                {{ form.submit(class="w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 cursor-pointer") }}
+            <div style="margin-top:22px">
+                {{ form.submit(class="cd-btn cd-btn--solid cd-btn--block", value="Sign in") }}
             </div>
         </form>
-        <p class="mt-4 text-center text-gray-600">
-            New user? <a href="{{ url_for('auth.register') }}" class="text-blue-600 hover:underline">Register here</a>
-        </p>
     </div>
+    <p class="cd-auth-foot">New here? <a href="{{ url_for('auth.register') }}" class="cd-link">Create an account</a></p>
 </div>
 {% endblock %}

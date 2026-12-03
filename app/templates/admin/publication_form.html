@@ -1,282 +1,157 @@
 {% extends "base.html" %}
 
+{% macro field(f, help=None, mono=False) %}
+<div class="cd-field">
+    {{ f.label(class="cd-label") }}
+    {% if kwargs.get('rows') %}
+    {{ f(class="cd-textarea" + (" is-code" if mono else ""), **kwargs) }}
+    {% elif mono %}
+    {{ f(class="cd-input", style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px", **kwargs) }}
+    {% else %}
+    {{ f(class="cd-input", **kwargs) }}
+    {% endif %}
+    {% for error in f.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+    {% if help %}<p class="cd-help">{{ help }}</p>{% endif %}
+</div>
+{% endmacro %}
+
 {% block content %}
-<div class="max-w-2xl mx-auto">
-    <div class="mb-4">
-        <a href="{{ url_for('admin.publications') }}" class="text-blue-600 hover:underline">&larr; Back to Publications</a>
-    </div>
+<div class="cd cd-narrow">
+    <a href="{{ url_for('admin.publications') }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Publications
+    </a>
 
-    <div class="bg-white shadow-md rounded-lg p-8">
-        <h1 class="text-2xl font-bold mb-6">{% if publication %}Edit{% else %}New{% endif %} Publication</h1>
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">{% if publication %}{{ publication.name }}{% else %}New publication{% endif %}</h1>
+            {% if publication %}<div class="cd-sub"><span>Publication settings</span></div>{% endif %}
+        </div>
+    </header>
 
+    <div class="cd-card cd-form-card">
         <form method="POST" action="">
             {{ form.hidden_tag() }}
 
-            <div class="mb-4">
-                {{ form.name.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.name(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.name.errors %}
-                    {% for error in form.name.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-            </div>
-
-            <div class="mb-4">
-                {{ form.publication_domain.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.publication_domain(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.publication_domain.errors %}
-                    {% for error in form.publication_domain.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">The domain for this publication (e.g., example.com)</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.industry_description.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.industry_description(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", rows="4") }}
-                {% if form.industry_description.errors %}
-                    {% for error in form.industry_description.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">Description of the industry or vertical this publication covers</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.reader_personas.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.reader_personas(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", rows="4") }}
-                {% if form.reader_personas.errors %}
-                    {% for error in form.reader_personas.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">Target reader personas (comma-separated, e.g., "CTO, Technical Director, Engineering Manager")</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.reader_pain_points.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.reader_pain_points(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", rows="4") }}
-                {% if form.reader_pain_points.errors %}
-                    {% for error in form.reader_pain_points.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">Common problems, needs, and pain points your readers face</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.style_guide.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.style_guide(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm", rows="10") }}
-                <p class="text-gray-500 text-sm mt-1">House style rules (for example, the publication's AP conventions). The writer follows them, and Fact-check and fix flags articles that break them. Article formats and author voices are set separately.</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.access_api_key.label(class="block text-gray-700 font-bold mb-2") }}
-                <div class="flex gap-2">
-                    <input type="text" id="access_api_key_display"
-                           value="{{ publication.access_api_key if publication and publication.access_api_key else '' }}"
-                           readonly
-                           class="flex-1 px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 focus:outline-none focus:border-blue-500 font-mono text-sm">
-                    {{ form.access_api_key(id="access_api_key_hidden", class="hidden") }}
-                    {% if publication %}
-                    <button type="button" onclick="copyAccessApiKey(event)"
-                            class="px-4 py-2 bg-gray-600 text-white rounded hover:bg-gray-700">
-                        Copy
-                    </button>
-                    <button type="button" onclick="generateAccessApiKey(event, {{ publication.id }})"
-                            class="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700">
-                        Generate New
-                    </button>
-                    {% endif %}
+            <fieldset class="cd-fieldset">
+                <legend>Publication</legend>
+                <p class="cd-fieldset-sub">Who it's for. The research triage and the writer both read this.</p>
+                <div class="cd-grid-2">
+                    {{ field(form.name) }}
+                    {{ field(form.publication_domain, help='For example: example.com') }}
                 </div>
-                {% if form.access_api_key.errors %}
-                    {% for error in form.access_api_key.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">API key for authenticating to this application</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.cms_url.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.cms_url(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.cms_url.errors %}
-                    {% for error in form.cms_url.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">URL of downstream CMS to push content to</p>
-            </div>
-
-            <div class="mb-4">
-                {{ form.cms_api_key.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.cms_api_key(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm") }}
-                {% if form.cms_api_key.errors %}
-                    {% for error in form.cms_api_key.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">API key for authenticating to downstream CMS</p>
-            </div>
-
-            <!-- Ghost CMS Section -->
-            <div class="mb-6 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <h3 class="text-lg font-bold text-gray-800 mb-4">Ghost CMS</h3>
-
-                <div class="mb-4">
-                    {{ form.ghost_url.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.ghost_url(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", placeholder="https://your-site.ghost.io") }}
-                    {% if form.ghost_url.errors %}
-                        {% for error in form.ghost_url.errors %}
-                        <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                        {% endfor %}
-                    {% endif %}
-                    <p class="text-gray-500 text-sm mt-1">Base URL of your Ghost instance</p>
-                </div>
-
-                <div class="mb-4">
-                    {{ form.ghost_admin_api_key.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.ghost_admin_api_key(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm", placeholder="key_id:secret") }}
-                    {% if form.ghost_admin_api_key.errors %}
-                        {% for error in form.ghost_admin_api_key.errors %}
-                        <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                        {% endfor %}
-                    {% endif %}
-                    <p class="text-gray-500 text-sm mt-1">Ghost Admin API key in <code>key_id:secret</code> format (found in Ghost Admin &rarr; Settings &rarr; Integrations)</p>
-                </div>
-
-                <div class="mb-4">
-                    {{ form.ghost_newsletter_slug.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.ghost_newsletter_slug(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", placeholder="default-newsletter") }}
-                    {% if form.ghost_newsletter_slug.errors %}
-                        {% for error in form.ghost_newsletter_slug.errors %}
-                        <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                        {% endfor %}
-                    {% endif %}
-                    <p class="text-gray-500 text-sm mt-1">Slug of the Ghost newsletter to send emails through (optional)</p>
-                </div>
-            </div>
-
-            <!-- Sponsy Section -->
-            <div class="mb-6 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <h3 class="text-lg font-bold text-gray-800 mb-4">Sponsy</h3>
-
-                <div class="mb-4">
-                    {{ form.sponsy_api_key.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.sponsy_api_key(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm") }}
-                    {% if form.sponsy_api_key.errors %}
-                        {% for error in form.sponsy_api_key.errors %}
-                        <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                        {% endfor %}
-                    {% endif %}
-                    <p class="text-gray-500 text-sm mt-1">API key from Sponsy (x-api-key header)</p>
-                </div>
-
-                <div class="mb-4">
-                    {{ form.sponsy_publication_id.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.sponsy_publication_id(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm") }}
-                    {% if form.sponsy_publication_id.errors %}
-                        {% for error in form.sponsy_publication_id.errors %}
-                        <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                        {% endfor %}
-                    {% endif %}
-                    <p class="text-gray-500 text-sm mt-1">Your Sponsy publication ID</p>
-                </div>
-            </div>
-
-            <div class="mb-6">
-                <label class="flex items-center">
-                    {{ form.is_active(class="mr-2") }}
-                    <span class="text-gray-700 font-bold">{{ form.is_active.label.text }}</span>
+                {{ field(form.industry_description, help='The industry or vertical this publication covers.', rows="4") }}
+                {{ field(form.reader_personas, help='Comma-separated, for example: CTO, Technical Director, Engineering Manager.', rows="4") }}
+                {{ field(form.reader_pain_points, help='Common problems, needs and pain points your readers face.', rows="4") }}
+                {{ field(form.style_guide, mono=True, help="House style rules (for example, the publication's AP conventions). The writer follows them, and Fact-check and fix flags articles that break them. Article formats and author voices are set separately.", rows="10") }}
+                <label class="cd-checkline">
+                    {{ form.is_active() }}
+                    <span>{{ form.is_active.label.text }}</span>
                 </label>
-            </div>
+            </fieldset>
 
-            <!-- Notifications Section -->
-            <div class="mb-6 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <h3 class="text-lg font-bold text-gray-800 mb-4">Notifications</h3>
-                <div class="mb-4">
-                    {{ form.notification_emails.label(class="block text-gray-700 font-bold mb-2") }}
-                    {{ form.notification_emails(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", rows="2", placeholder="admin@example.com, editor@example.com") }}
-                    {% if form.notification_emails.errors %}
-                        {% for error in form.notification_emails.errors %}
-                        <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                        {% endfor %}
-                    {% endif %}
-                    <p class="text-gray-500 text-sm mt-1">Comma-separated email addresses to receive notifications when scheduled jobs complete (research, content generation). Leave empty to disable.</p>
-                </div>
-            </div>
-
-            <!-- Research Section -->
-            <div class="mb-6 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <h3 class="text-lg font-bold text-gray-800 mb-4">Candidate Research</h3>
-                <div class="mb-4">
-                    <label class="flex items-center">
-                        {{ form.require_candidate_review(class="mr-2") }}
-                        <span class="text-gray-700 font-bold">{{ form.require_candidate_review.label.text }}</span>
-                    </label>
-                    <p class="text-gray-500 text-sm mt-1">When enabled, editors must manually select candidates before n8n picks them up. When disabled, n8n auto-pulls top-scored new candidates.</p>
-                </div>
-                {% if publication and publication.last_research_run %}
-                <div class="p-3 bg-blue-50 rounded border border-blue-200">
-                    <p class="text-sm text-blue-800">
-                        <strong>Last research run:</strong> {{ publication.last_research_run.strftime('%Y-%m-%d %H:%M') }} UTC
-                    </p>
-                </div>
-                {% endif %}
-            </div>
-
-            <!-- Research / Candidate Discovery Schedule -->
-            <div class="mb-6 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                <h3 class="text-lg font-bold text-gray-800 mb-4">Research / Candidate Discovery Schedule</h3>
-
-                <div class="mb-4">
-                    <label class="flex items-center">
-                        {{ form.candidate_schedule_enabled(class="mr-2", id="candidate_schedule_enabled") }}
-                        <span class="text-gray-700 font-bold">{{ form.candidate_schedule_enabled.label.text }}</span>
-                    </label>
-                    <p class="text-gray-500 text-sm mt-1">On this schedule, run the <strong>research pipeline</strong> that scrapes this publication's news sources to <strong>discover new candidate articles</strong>. If this is left unchecked, no automatic discovery happens &mdash; you must run research manually with the <strong>Run Research</strong> button.</p>
-                </div>
-
-                <div id="candidate_schedule_options" class="{% if not form.candidate_schedule_enabled.data %}hidden{% endif %} space-y-4 mt-4 pl-4 border-l-2 border-purple-300">
-                    <div>
-                        {{ form.candidate_schedule_frequency.label(class="block text-gray-700 font-bold mb-2") }}
-                        {{ form.candidate_schedule_frequency(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", id="candidate_schedule_frequency") }}
-                    </div>
-
-                    <div>
-                        {{ form.candidate_schedule_time.label(class="block text-gray-700 font-bold mb-2") }}
-                        {{ form.candidate_schedule_time(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                        <p class="text-gray-500 text-sm mt-1">All times are in UTC</p>
-                    </div>
-
-                    <div id="candidate_day_of_week_container" class="{% if form.candidate_schedule_frequency.data != 'weekly' %}hidden{% endif %}">
-                        {{ form.candidate_schedule_day_of_week.label(class="block text-gray-700 font-bold mb-2") }}
-                        {{ form.candidate_schedule_day_of_week(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                    </div>
-
-                    {% if publication and publication.next_candidate_schedule_run %}
-                    <div class="p-3 bg-purple-50 rounded border border-purple-200">
-                        <p class="text-sm text-purple-800">
-                            <strong>Next scheduled run:</strong> {{ publication.next_candidate_schedule_run.strftime('%Y-%m-%d %H:%M') }} UTC
-                        </p>
-                        {% if publication.last_candidate_schedule_run %}
-                        <p class="text-sm text-purple-800">
-                            <strong>Last run:</strong> {{ publication.last_candidate_schedule_run.strftime('%Y-%m-%d %H:%M') }} UTC
-                        </p>
+            <fieldset class="cd-fieldset">
+                <legend>API access and CMS</legend>
+                <p class="cd-fieldset-sub">How other systems reach this app, and where articles are sent.</p>
+                <div class="cd-field">
+                    {{ form.access_api_key.label(class="cd-label", for="access_api_key_display") }}
+                    <div class="flex flex-wrap gap-2">
+                        <input type="text" id="access_api_key_display"
+                               value="{{ publication.access_api_key if publication and publication.access_api_key else '' }}"
+                               readonly
+                               class="cd-input"
+                               style="flex:1 1 260px; width:auto; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px">
+                        {{ form.access_api_key(id="access_api_key_hidden", class="hidden") }}
+                        {% if publication %}
+                        <button type="button" onclick="copyAccessApiKey(event)" class="cd-btn">Copy</button>
+                        <button type="button" onclick="generateAccessApiKey(event, {{ publication.id }})" class="cd-btn">Generate new key</button>
                         {% endif %}
                     </div>
+                    {% for error in form.access_api_key.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+                    <p class="cd-help">The key other systems use to call this app's API for this publication.</p>
+                </div>
+                {{ field(form.cms_url, help='Where articles are sent with Send to CMS.') }}
+                {{ field(form.cms_api_key, mono=True, help='The key this app uses to sign in to that CMS.') }}
+            </fieldset>
+
+            <fieldset class="cd-fieldset">
+                <legend>Ghost</legend>
+                <p class="cd-fieldset-sub">For publishing articles and newsletters to Ghost.</p>
+                {{ field(form.ghost_url, help='The base URL of your Ghost site.', placeholder="https://your-site.ghost.io") }}
+                <div class="cd-field">
+                    {{ form.ghost_admin_api_key.label(class="cd-label") }}
+                    {{ form.ghost_admin_api_key(class="cd-input", style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px", placeholder="key_id:secret") }}
+                    {% for error in form.ghost_admin_api_key.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+                    <p class="cd-help">In <span class="cd-code">key_id:secret</span> format. Find it in Ghost Admin under Settings, then Integrations.</p>
+                </div>
+                {{ field(form.ghost_newsletter_slug, help='Optional. The slug of the Ghost newsletter to send emails through.', placeholder="default-newsletter") }}
+            </fieldset>
+
+            <fieldset class="cd-fieldset">
+                <legend>Sponsy</legend>
+                <p class="cd-fieldset-sub">Ads for newsletters.</p>
+                <div class="cd-grid-2">
+                    {{ field(form.sponsy_api_key, mono=True, help='Sent as the x-api-key header.') }}
+                    {{ field(form.sponsy_publication_id, mono=True, help='Your Sponsy publication ID.') }}
+                </div>
+            </fieldset>
+
+            <fieldset class="cd-fieldset">
+                <legend>Notifications</legend>
+                {{ field(form.notification_emails, help='Comma-separated addresses that get an email when scheduled jobs finish (research, content generation). Leave empty to turn them off.', rows="2", placeholder="admin@example.com, editor@example.com") }}
+            </fieldset>
+
+            <fieldset class="cd-fieldset">
+                <legend>Candidate research</legend>
+                <p class="cd-fieldset-sub">Finding new stories from this publication's news sources.</p>
+                <div class="cd-field">
+                    <label class="cd-checkline">
+                        {{ form.require_candidate_review() }}
+                        <span>{{ form.require_candidate_review.label.text }}</span>
+                    </label>
+                    <p class="cd-help" style="margin-left:26px">When on, editors must select candidates before n8n picks them up. When off, n8n pulls the top-scored new candidates itself.</p>
+                </div>
+
+                <div class="cd-field">
+                    <label class="cd-checkline">
+                        {{ form.candidate_schedule_enabled(id="candidate_schedule_enabled") }}
+                        <span>{{ form.candidate_schedule_enabled.label.text }}</span>
+                    </label>
+                    <p class="cd-help" style="margin-left:26px">Runs research on a schedule to discover new candidates. When off, research only runs when someone chooses Run research on the candidates page.</p>
+                </div>
+
+                <div id="candidate_schedule_options" class="{% if not form.candidate_schedule_enabled.data %}hidden{% endif %}"
+                     style="margin:0 0 18px 7px; padding-left:19px; border-left:2px solid var(--accent-line)">
+                    <div class="cd-grid-2">
+                        <div class="cd-field">
+                            {{ form.candidate_schedule_frequency.label(class="cd-label") }}
+                            {{ form.candidate_schedule_frequency(class="cd-input", id="candidate_schedule_frequency") }}
+                        </div>
+                        <div class="cd-field">
+                            {{ form.candidate_schedule_time.label(class="cd-label") }}
+                            {{ form.candidate_schedule_time(class="cd-input") }}
+                            <p class="cd-help">In UTC.</p>
+                        </div>
+                    </div>
+                    <div id="candidate_day_of_week_container" class="cd-field {% if form.candidate_schedule_frequency.data != 'weekly' %}hidden{% endif %}">
+                        {{ form.candidate_schedule_day_of_week.label(class="cd-label") }}
+                        {{ form.candidate_schedule_day_of_week(class="cd-input") }}
+                    </div>
+                    {% if publication and publication.next_candidate_schedule_run %}
+                    <p class="cd-help num" style="margin:0">
+                        Next run {{ publication.next_candidate_schedule_run.strftime('%Y-%m-%d %H:%M') }} UTC{% if publication.last_candidate_schedule_run %}. Last scheduled run {{ publication.last_candidate_schedule_run.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}.
+                    </p>
                     {% endif %}
                 </div>
-            </div>
 
-            <div class="flex space-x-2">
-                {{ form.submit(class="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 cursor-pointer") }}
-                <a href="{{ url_for('admin.publications') }}"
-                   class="px-6 py-2 bg-gray-300 text-gray-700 rounded hover:bg-gray-400">
-                    Cancel
-                </a>
+                {% if publication and publication.last_research_run %}
+                <div class="cd-notice num">Last research run {{ publication.last_research_run.strftime('%Y-%m-%d %H:%M') }} UTC</div>
+                {% endif %}
+            </fieldset>
+
+            <div class="cd-form-actions">
+                <a href="{{ url_for('admin.publications') }}" class="cd-btn cd-btn--quiet">Cancel</a>
+                {{ form.submit(class="cd-btn cd-btn--solid") }}
             </div>
         </form>
     </div>
@@ -293,16 +168,14 @@ function copyAccessApiKey(event) {
     }
 
     navigator.clipboard.writeText(value).then(() => {
-        const btn = event.target;
+        const btn = event.currentTarget || event.target;
         const originalText = btn.textContent;
-        btn.textContent = 'Copied!';
-        btn.classList.remove('bg-gray-600', 'hover:bg-gray-700');
-        btn.classList.add('bg-green-600', 'hover:bg-green-700');
+        btn.textContent = 'Copied';
+        btn.classList.add('cd-btn--soft');
 
         setTimeout(() => {
             btn.textContent = originalText;
-            btn.classList.remove('bg-green-600', 'hover:bg-green-700');
-            btn.classList.add('bg-gray-600', 'hover:bg-gray-700');
+            btn.classList.remove('cd-btn--soft');
         }, 2000);
     }).catch(err => {
         alert('Failed to copy API key: ' + err);
@@ -326,7 +199,7 @@ function generateAccessApiKey(event, publicationId) {
             document.getElementById('access_api_key_display').value = data.api_key;
             document.getElementById('access_api_key_hidden').value = data.api_key;
 
-            const btn = event.target;
+            const btn = event.currentTarget || event.target;
             const originalText = btn.textContent;
             btn.textContent = 'Generated!';
 

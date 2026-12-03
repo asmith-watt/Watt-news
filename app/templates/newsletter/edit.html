@@ -1,29 +1,76 @@
 {% extends "base.html" %}
 
-{% block content %}
-<div class="mb-4 flex justify-between items-center">
-    <a href="{{ url_for('newsletter.index', publication_id=publication.id) }}" class="text-blue-600 hover:underline">&larr; Back to Newsletters</a>
-    <div class="flex items-center space-x-2">
-        <span id="save-indicator" class="text-sm text-gray-400"></span>
-        <span class="px-2 py-1 text-xs rounded-full
-            {% if newsletter.status == 'draft' %}bg-yellow-100 text-yellow-800{% else %}bg-green-100 text-green-800{% endif %}"
-            id="status-badge">{{ newsletter.status }}</span>
-    </div>
+{% macro item_controls(content_id, mode='title_teaser') %}
+<div class="nl-item-tools">
+    <label class="nl-mini-label">Show
+        <select onchange="toggleSummary(this)" class="display-mode cd-select">
+            <option value="title_teaser" {% if mode == 'title_teaser' %}selected{% endif %}>Title and teaser</option>
+            <option value="long_summary" {% if mode == 'long_summary' %}selected{% endif %}>Long summary</option>
+        </select>
+    </label>
+    <button onclick="generateSummary(this, {{ content_id }})"
+            class="gen-summary-btn cd-btn cd-btn--sm {% if mode != 'long_summary' %}hidden{% endif %}">Write summary</button>
 </div>
+{% endmacro %}
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-    <!-- Left Panel: Available Articles -->
-    <div>
-        <div class="bg-white shadow-md rounded-lg">
-            <div class="px-4 py-3 border-b bg-gray-50">
-                <h2 class="font-semibold text-gray-800">Available Articles</h2>
-                <input type="text" id="article-search" placeholder="Search articles..."
-                       class="mt-2 w-full px-3 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:border-blue-500">
+{% block content %}
+<style>
+    /* Newsletter builder pieces; colours come from the desk.css tokens */
+    .nl-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    @media (min-width: 1024px) { .nl-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+    .nl-card { overflow: hidden; }
+    .nl-card-head { padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--wash); }
+    .nl-list { max-height: calc(100vh - 280px); overflow-y: auto; }
+    .nl-row { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: flex-start; gap: 12px; }
+    .nl-row:last-child { border-bottom: 0; }
+    .nl-row:hover { background: #FAFBF9; }
+    .nl-title { font-family: var(--font-story); font-size: 16px; font-weight: 500; line-height: 1.3; color: var(--ink); margin: 0; }
+    .nl-meta { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+    .nl-name { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+    .nl-section { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+    .nl-items { min-height: 200px; max-height: calc(100vh - 440px); overflow-y: auto; }
+    .nl-item { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+    .nl-item-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+    .nl-item-head .nl-title { flex: 1; min-width: 0; }
+    .nl-icons { display: flex; gap: 2px; flex: none; }
+    .nl-icons .cd-icon-btn { padding: 4px; }
+    .nl-icons .nl-remove:hover { color: var(--brick); background: #FBF2F0; }
+    .nl-item-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .nl-mini-label { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+    .nl-mini-label .cd-select { padding-top: 4px; padding-bottom: 4px; font-size: 12.5px; }
+    .nl-item .summary-area { margin-top: 10px; }
+    .nl-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--wash); font-size: 13px; color: var(--muted); }
+    .nl-save { font-size: 13px; color: var(--muted); }
+    .nl-save.is-saving { color: var(--info); }
+    .nl-save.is-saved { color: var(--accent); }
+    .nl-save.is-failed { color: var(--brick); }
+    /* Keep Tailwind's .hidden winning over the display rules above */
+    .cd .hidden { display: none; }
+</style>
+
+<div class="cd">
+    <div class="cd-row" style="margin-bottom:14px">
+        <a href="{{ url_for('newsletter.index', publication_id=publication.id) }}" class="cd-back" style="margin:0">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+            Newsletters
+        </a>
+        <span class="cd-spacer"></span>
+        <span id="save-indicator" class="nl-save" role="status" aria-live="polite"></span>
+        <span id="status-badge" class="cd-badge {% if newsletter.status == 'draft' %}cd-badge--warn{% else %}cd-badge--ok{% endif %}">{{ newsletter.status|capitalize }}</span>
+    </div>
+
+    <div class="nl-grid">
+        <!-- Left: articles that can be added -->
+        <section class="cd-card nl-card" aria-labelledby="available-title">
+            <div class="nl-card-head">
+                <h2 id="available-title" class="cd-h2">Articles</h2>
+                <label for="article-search" class="sr-only">Search articles</label>
+                <input type="text" id="article-search" placeholder="Search by title or source" class="cd-input" style="margin-top:10px">
             </div>
-            <div class="divide-y divide-gray-100 max-h-[calc(100vh-260px)] overflow-y-auto" id="available-articles">
+            <div class="nl-list" id="available-articles">
                 {% for article in available_articles %}
                 {% set dv = article.get_display_version() %}
-                <div class="px-4 py-3 hover:bg-gray-50 article-row {% if article.id in added_ids %}hidden{% endif %}"
+                <div class="nl-row article-row {% if article.id in added_ids %}hidden{% endif %}"
                      data-id="{{ article.id }}"
                      data-title="{{ article.title }}"
                      data-teaser="{{ article.teaser or '' }}"
@@ -31,110 +78,79 @@
                      data-url="{{ article.source_url or '' }}"
                      data-ghost-url="{{ dv.ghost_post_url or '' }}"
                      data-version-id="{{ dv.id if dv != article else '' }}">
-                    <div class="flex justify-between items-start">
-                        <div class="flex-1 min-w-0 mr-2">
-                            <p class="text-sm font-medium text-gray-900 truncate">{{ article.title }}</p>
-                            <p class="text-xs text-gray-500 mt-0.5">
-                                {{ article.source_name or 'Unknown' }} &middot;
-                                {{ article.created_at.strftime('%b %d') }}
-                                {% if not dv.ghost_post_url %}
-                                <span class="ml-1 px-1.5 py-0.5 bg-yellow-100 text-yellow-700 rounded text-xs" title="Not yet published to Ghost">No Ghost</span>
-                                {% endif %}
-                            </p>
-                        </div>
-                        <button onclick="addArticle({{ article.id }})"
-                                class="flex-shrink-0 px-2 py-1 text-xs bg-blue-500 text-white rounded hover:bg-blue-600 add-btn">
-                            Add
-                        </button>
+                    <div style="flex:1; min-width:0">
+                        <p class="nl-title">{{ article.title }}</p>
+                        <p class="nl-meta">
+                            <span>{{ article.source_name or 'Unknown source' }}</span>
+                            <span class="num">{{ article.created_at.strftime('%b %-d') }}</span>
+                            {% if not dv.ghost_post_url %}
+                            <span class="cd-badge cd-badge--warn no-ghost-badge" title="Not yet published to Ghost">Not on Ghost</span>
+                            {% endif %}
+                        </p>
                     </div>
+                    <button onclick="addArticle({{ article.id }})" class="cd-btn cd-btn--sm cd-btn--soft add-btn">Add</button>
                 </div>
                 {% endfor %}
             </div>
-        </div>
-    </div>
+        </section>
 
-    <!-- Right Panel: Newsletter Composition -->
-    <div>
-        <div class="bg-white shadow-md rounded-lg">
-            <div class="px-4 py-3 border-b bg-gray-50">
-                <input type="text" id="newsletter-name" value="{{ newsletter.name }}"
-                       class="w-full px-3 py-1.5 text-lg font-semibold border border-gray-300 rounded focus:outline-none focus:border-blue-500">
+        <!-- Right: the newsletter being built -->
+        <section class="cd-card nl-card" aria-label="Newsletter">
+            <div class="nl-card-head">
+                <label for="newsletter-name" class="sr-only">Newsletter name</label>
+                <input type="text" id="newsletter-name" value="{{ newsletter.name }}" class="cd-input nl-name">
             </div>
 
             {% if template.include_intro %}
-            <div class="px-4 py-3 border-b">
-                <div class="flex justify-between items-center mb-2">
-                    <label class="text-sm font-medium text-gray-700">Intro Paragraph</label>
-                    <button onclick="generateIntro()" id="gen-intro-btn"
-                            class="px-2 py-1 text-xs bg-purple-500 text-white rounded hover:bg-purple-600">
-                        Generate Intro
-                    </button>
+            <div class="nl-section">
+                <div class="cd-row" style="margin-bottom:8px">
+                    <label for="intro-text" class="cd-label" style="margin:0">Intro</label>
+                    <span class="cd-spacer"></span>
+                    <button onclick="generateIntro()" id="gen-intro-btn" class="cd-btn cd-btn--sm">Write intro</button>
                 </div>
-                <textarea id="intro-text" rows="3" placeholder="Write or generate an intro..."
-                          class="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:border-blue-500">{{ newsletter.intro_text or '' }}</textarea>
+                <textarea id="intro-text" rows="3" placeholder="Write an intro, or let the AI write one from the articles below" class="cd-textarea">{{ newsletter.intro_text or '' }}</textarea>
             </div>
             {% endif %}
 
-            <div id="newsletter-items" class="divide-y divide-gray-100 min-h-[200px] max-h-[calc(100vh-420px)] overflow-y-auto">
+            <div id="newsletter-items" class="nl-items">
                 {% for item in items %}
-                <div class="px-4 py-3 newsletter-item" data-content-id="{{ item.news_content_id }}">
-                    <div class="flex justify-between items-start mb-2">
-                        <p class="text-sm font-medium text-gray-900 flex-1 mr-2">{{ item.news_content.title }}</p>
-                        <div class="flex items-center space-x-1 flex-shrink-0">
-                            <button onclick="moveItem(this, -1)" class="p-1 text-gray-400 hover:text-gray-600" title="Move up">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/></svg>
+                <div class="nl-item newsletter-item" data-content-id="{{ item.news_content_id }}">
+                    <div class="nl-item-head">
+                        <p class="nl-title">{{ item.news_content.title }}</p>
+                        <div class="nl-icons">
+                            <button onclick="moveItem(this, -1)" class="cd-icon-btn" title="Move up" aria-label="Move up">
+                                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/></svg>
                             </button>
-                            <button onclick="moveItem(this, 1)" class="p-1 text-gray-400 hover:text-gray-600" title="Move down">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                            <button onclick="moveItem(this, 1)" class="cd-icon-btn" title="Move down" aria-label="Move down">
+                                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </button>
-                            <button onclick="removeItem(this)" class="p-1 text-red-400 hover:text-red-600" title="Remove">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                            <button onclick="removeItem(this)" class="cd-icon-btn nl-remove" title="Remove" aria-label="Remove">
+                                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                             </button>
                         </div>
                     </div>
-                    <div class="flex items-center space-x-2 mb-2">
-                        <label class="text-xs text-gray-500">Display:</label>
-                        <select onchange="toggleSummary(this)" class="display-mode text-xs border border-gray-300 rounded px-2 py-1">
-                            <option value="title_teaser" {% if item.display_mode == 'title_teaser' %}selected{% endif %}>Title & Teaser</option>
-                            <option value="long_summary" {% if item.display_mode == 'long_summary' %}selected{% endif %}>Long Summary</option>
-                        </select>
-                        <button onclick="generateSummary(this, {{ item.news_content_id }})"
-                                class="gen-summary-btn px-2 py-1 text-xs bg-purple-500 text-white rounded hover:bg-purple-600 {% if item.display_mode != 'long_summary' %}hidden{% endif %}">
-                            Generate Summary
-                        </button>
-                    </div>
+                    {{ item_controls(item.news_content_id, item.display_mode) }}
                     <div class="summary-area {% if item.display_mode != 'long_summary' %}hidden{% endif %}">
-                        <textarea rows="4" placeholder="Summary text..."
-                                  class="custom-summary w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:border-blue-500">{{ item.custom_summary or '' }}</textarea>
+                        <textarea rows="4" placeholder="Summary text" class="custom-summary cd-textarea">{{ item.custom_summary or '' }}</textarea>
                     </div>
                 </div>
                 {% endfor %}
             </div>
 
-            <!-- Empty state -->
-            <div id="empty-state" class="px-6 py-12 text-center text-gray-400 {% if items %}hidden{% endif %}">
-                Add articles from the left panel
+            <div id="empty-state" class="cd-empty {% if items %}hidden{% endif %}">
+                <h2>No articles yet</h2>
+                <p>Add articles from the list on the left.</p>
             </div>
 
-            <!-- Bottom bar -->
-            <div class="px-4 py-3 border-t bg-gray-50 flex justify-between items-center">
-                <span class="text-sm text-gray-500">
-                    <span id="item-count">{{ items|length }}</span> / {{ template.max_articles }} articles
-                </span>
-                <div class="flex space-x-2">
-                    <button onclick="saveDraft()" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm">
-                        Save Draft
-                    </button>
-                    <button onclick="markReady()" class="px-3 py-2 bg-green-600 text-white rounded hover:bg-green-700 text-sm">
-                        Mark Ready
-                    </button>
-                    <a href="{{ url_for('newsletter.preview', id=newsletter.id) }}" target="_blank"
-                       class="px-3 py-2 bg-gray-600 text-white rounded hover:bg-gray-700 text-sm">
-                        Preview
-                    </a>
+            <div class="nl-foot">
+                <span class="num"><span id="item-count">{{ items|length }}</span> of {{ template.max_articles }} articles</span>
+                <div class="cd-row">
+                    <a href="{{ url_for('newsletter.preview', id=newsletter.id) }}" target="_blank" class="cd-btn cd-btn--quiet">Preview</a>
+                    <button onclick="saveDraft()" class="cd-btn">Save draft</button>
+                    <button onclick="markReady()" class="cd-btn cd-btn--solid">Mark ready</button>
                 </div>
             </div>
-        </div>
+        </section>
     </div>
 </div>
 
@@ -180,37 +196,34 @@ function addArticle(contentId) {
     // Create newsletter item
     const container = document.getElementById('newsletter-items');
     const div = document.createElement('div');
-    div.className = 'px-4 py-3 newsletter-item';
+    div.className = 'nl-item newsletter-item';
     div.dataset.contentId = contentId;
     div.innerHTML = `
-        <div class="flex justify-between items-start mb-2">
-            <p class="text-sm font-medium text-gray-900 flex-1 mr-2">${esc(row.dataset.title)}</p>
-            <div class="flex items-center space-x-1 flex-shrink-0">
-                <button onclick="moveItem(this, -1)" class="p-1 text-gray-400 hover:text-gray-600" title="Move up">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/></svg>
+        <div class="nl-item-head">
+            <p class="nl-title">${esc(row.dataset.title)}</p>
+            <div class="nl-icons">
+                <button onclick="moveItem(this, -1)" class="cd-icon-btn" title="Move up" aria-label="Move up">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/></svg>
                 </button>
-                <button onclick="moveItem(this, 1)" class="p-1 text-gray-400 hover:text-gray-600" title="Move down">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                <button onclick="moveItem(this, 1)" class="cd-icon-btn" title="Move down" aria-label="Move down">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                 </button>
-                <button onclick="removeItem(this)" class="p-1 text-red-400 hover:text-red-600" title="Remove">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                <button onclick="removeItem(this)" class="cd-icon-btn nl-remove" title="Remove" aria-label="Remove">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                 </button>
             </div>
         </div>
-        <div class="flex items-center space-x-2 mb-2">
-            <label class="text-xs text-gray-500">Display:</label>
-            <select onchange="toggleSummary(this)" class="display-mode text-xs border border-gray-300 rounded px-2 py-1">
-                <option value="title_teaser">Title & Teaser</option>
-                <option value="long_summary">Long Summary</option>
-            </select>
-            <button onclick="generateSummary(this, ${contentId})"
-                    class="gen-summary-btn px-2 py-1 text-xs bg-purple-500 text-white rounded hover:bg-purple-600 hidden">
-                Generate Summary
-            </button>
+        <div class="nl-item-tools">
+            <label class="nl-mini-label">Show
+                <select onchange="toggleSummary(this)" class="display-mode cd-select">
+                    <option value="title_teaser">Title and teaser</option>
+                    <option value="long_summary">Long summary</option>
+                </select>
+            </label>
+            <button onclick="generateSummary(this, ${contentId})" class="gen-summary-btn cd-btn cd-btn--sm hidden">Write summary</button>
         </div>
         <div class="summary-area hidden">
-            <textarea rows="4" placeholder="Summary text..."
-                      class="custom-summary w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:border-blue-500"></textarea>
+            <textarea rows="4" placeholder="Summary text" class="custom-summary cd-textarea"></textarea>
         </div>
     `;
     container.appendChild(div);
@@ -223,9 +236,8 @@ function pushToGhostThenAdd(contentId, versionId) {
     const row = document.querySelector(`.article-row[data-id="${contentId}"]`);
     const addBtn = row.querySelector('.add-btn');
     addBtn.disabled = true;
-    addBtn.textContent = 'Publishing...';
-    addBtn.classList.add('opacity-50', 'cursor-not-allowed');
-
+    addBtn.textContent = 'Publishing…';
+    
     fetch(`/content/${contentId}/version/${versionId}/push-ghost`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
@@ -236,7 +248,7 @@ function pushToGhostThenAdd(contentId, versionId) {
             // Update the data attribute so future checks know it has a Ghost URL
             row.dataset.ghostUrl = data.ghost_post_url || 'published';
             // Remove the "No Ghost" badge
-            const badge = row.querySelector('.bg-yellow-100');
+            const badge = row.querySelector('.no-ghost-badge');
             if (badge) badge.remove();
             // Now add the article
             addArticle(contentId);
@@ -244,14 +256,12 @@ function pushToGhostThenAdd(contentId, versionId) {
             alert('Ghost push failed: ' + (data.error || 'Unknown error'));
             addBtn.disabled = false;
             addBtn.textContent = 'Add';
-            addBtn.classList.remove('opacity-50', 'cursor-not-allowed');
         }
     })
     .catch(err => {
         alert('Ghost push failed: ' + err);
         addBtn.disabled = false;
         addBtn.textContent = 'Add';
-        addBtn.classList.remove('opacity-50', 'cursor-not-allowed');
     });
 }
 
@@ -302,7 +312,7 @@ function toggleSummary(select) {
 
 function generateSummary(btn, contentId) {
     btn.disabled = true;
-    btn.textContent = 'Generating...';
+    btn.textContent = 'Writing…';
 
     fetch(`/newsletters/${newsletterId}/generate-summary`, {
         method: 'POST',
@@ -321,7 +331,7 @@ function generateSummary(btn, contentId) {
     .catch(err => alert('Error: ' + err))
     .finally(() => {
         btn.disabled = false;
-        btn.textContent = 'Generate Summary';
+        btn.textContent = 'Write summary';
     });
 }
 
@@ -335,7 +345,7 @@ function generateIntro() {
 
     const ids = Array.from(items).map(i => parseInt(i.dataset.contentId));
     btn.disabled = true;
-    btn.textContent = 'Generating...';
+    btn.textContent = 'Writing…';
 
     fetch(`/newsletters/${newsletterId}/generate-intro`, {
         method: 'POST',
@@ -353,7 +363,7 @@ function generateIntro() {
     .catch(err => alert('Error: ' + err))
     .finally(() => {
         btn.disabled = false;
-        btn.textContent = 'Generate Intro';
+        btn.textContent = 'Write intro';
     });
 }
 
@@ -393,8 +403,8 @@ function markReady() {
 
 function doSave(data) {
     const indicator = document.getElementById('save-indicator');
-    indicator.textContent = 'Saving...';
-    indicator.className = 'text-sm text-blue-500';
+    indicator.textContent = 'Saving…';
+    indicator.className = 'nl-save is-saving';
 
     fetch(`/newsletters/${newsletterId}/save`, {
         method: 'POST',
@@ -405,22 +415,21 @@ function doSave(data) {
     .then(result => {
         if (result.success) {
             indicator.textContent = 'Saved';
-            indicator.className = 'text-sm text-green-500';
+            indicator.className = 'nl-save is-saved';
             if (data.status) {
                 const badge = document.getElementById('status-badge');
-                badge.textContent = data.status;
-                badge.className = 'px-2 py-1 text-xs rounded-full ' +
-                    (data.status === 'draft' ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800');
+                badge.textContent = data.status.charAt(0).toUpperCase() + data.status.slice(1);
+                badge.className = 'cd-badge ' + (data.status === 'draft' ? 'cd-badge--warn' : 'cd-badge--ok');
             }
             setTimeout(() => { indicator.textContent = ''; }, 3000);
         } else {
             indicator.textContent = 'Save failed';
-            indicator.className = 'text-sm text-red-500';
+            indicator.className = 'nl-save is-failed';
         }
     })
     .catch(err => {
         indicator.textContent = 'Save failed';
-        indicator.className = 'text-sm text-red-500';
+        indicator.className = 'nl-save is-failed';
     });
 }
 

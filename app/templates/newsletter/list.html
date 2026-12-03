@@ -1,83 +1,74 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="mb-6 flex justify-between items-center">
-    <h1 class="text-3xl font-bold text-gray-800">Newsletters</h1>
-    {% if current_publication %}
-    <a href="{{ url_for('newsletter.new', publication_id=current_publication.id) }}"
-       class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">
-        New Newsletter
-    </a>
-    {% endif %}
-</div>
-
-<div class="mb-6 flex items-center space-x-4">
-    <label for="publication-select" class="text-sm font-medium text-gray-700">Publication:</label>
-    <select id="publication-select"
-            onchange="window.location.href=this.value"
-            class="px-4 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
-        {% for pub in publications %}
-        <option value="{{ url_for('newsletter.index', publication_id=pub.id) }}"
-                {% if current_publication and current_publication.id == pub.id %}selected{% endif %}>
-            {{ pub.name }}
-        </option>
-        {% endfor %}
-    </select>
-</div>
-
-<div class="bg-white shadow-md rounded-lg overflow-hidden">
-    {% if newsletters %}
-    <table class="min-w-full">
-        <thead class="bg-gray-50">
-            <tr>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Template</th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Updated</th>
-                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
-            </tr>
-        </thead>
-        <tbody class="divide-y divide-gray-200">
-            {% for nl in newsletters %}
-            <tr class="hover:bg-gray-50">
-                <td class="px-6 py-4 font-medium">
-                    <a href="{{ url_for('newsletter.edit', id=nl.id) }}" class="text-blue-600 hover:underline">
-                        {{ nl.name }}
-                    </a>
-                </td>
-                <td class="px-6 py-4 text-sm text-gray-500">{{ nl.template.name }}</td>
-                <td class="px-6 py-4">
-                    <span class="px-2 py-1 text-xs rounded-full
-                        {% if nl.status == 'draft' %}bg-yellow-100 text-yellow-800
-                        {% elif nl.status == 'ready' %}bg-green-100 text-green-800
-                        {% endif %}">
-                        {{ nl.status }}
-                    </span>
-                </td>
-                <td class="px-6 py-4 text-sm text-gray-500">
-                    {{ nl.updated_at.strftime('%Y-%m-%d %H:%M') if nl.updated_at else nl.created_at.strftime('%Y-%m-%d %H:%M') }}
-                </td>
-                <td class="px-6 py-4 text-sm space-x-2">
-                    <a href="{{ url_for('newsletter.edit', id=nl.id) }}" class="text-blue-600 hover:underline">Edit</a>
-                    <a href="{{ url_for('newsletter.preview', id=nl.id) }}" target="_blank" class="text-green-600 hover:underline">Preview</a>
-                    <form method="POST" action="{{ url_for('newsletter.delete', id=nl.id) }}"
-                          class="inline"
-                          onsubmit="return confirm('Delete this newsletter?');">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="text-red-600 hover:underline">Delete</button>
-                    </form>
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% else %}
-    <div class="px-6 py-12 text-center text-gray-500">
-        No newsletters yet.
+<div class="cd">
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">Newsletters</h1>
+            <div class="cd-sub">
+                <label for="publication-select" class="sr-only">Publication</label>
+                <select id="publication-select" class="cd-pub" onchange="window.location.href=this.value">
+                    {% for pub in publications %}
+                    <option value="{{ url_for('newsletter.index', publication_id=pub.id) }}"
+                            {% if current_publication and current_publication.id == pub.id %}selected{% endif %}>
+                        {{ pub.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
         {% if current_publication %}
-        <br><span class="text-sm">Create one to get started.</span>
+        <a href="{{ url_for('newsletter.new', publication_id=current_publication.id) }}" class="cd-btn cd-btn--solid">New newsletter</a>
+        {% endif %}
+    </header>
+
+    <div class="cd-panel cd-panel--solo">
+        {% if newsletters %}
+        <table class="cd-table cd-table--fit">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Template</th>
+                    <th>Status</th>
+                    <th>Updated</th>
+                    <th><span class="sr-only">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for nl in newsletters %}
+                {% set updated = nl.updated_at or nl.created_at %}
+                <tr>
+                    <td><a href="{{ url_for('newsletter.edit', id=nl.id) }}" class="cd-strong">{{ nl.name }}</a></td>
+                    <td class="cd-meta">{{ nl.template.name }}</td>
+                    <td>
+                        <span class="cd-badge {% if nl.status == 'draft' %}cd-badge--warn{% elif nl.status in ('ready', 'sent', 'published') %}cd-badge--ok{% endif %}">{{ nl.status|capitalize }}</span>
+                    </td>
+                    <td class="cd-meta num" style="white-space:nowrap">{{ updated.strftime('%b %-d, %Y') }}<span class="cd-meta-sub">{{ updated.strftime('%H:%M') }}</span></td>
+                    <td>
+                        <div class="cd-row-actions">
+                            <a href="{{ url_for('newsletter.edit', id=nl.id) }}" class="cd-link">Edit</a>
+                            <a href="{{ url_for('newsletter.preview', id=nl.id) }}" target="_blank" class="cd-link">Preview</a>
+                            <form method="POST" action="{{ url_for('newsletter.delete', id=nl.id) }}"
+                                  onsubmit="return confirm('Delete this newsletter?');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="cd-link cd-link--danger">Delete</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="cd-empty">
+            <h2>No newsletters yet</h2>
+            {% if current_publication %}
+            <p>Choose New newsletter to start one.</p>
+            {% else %}
+            <p>Choose a publication to see its newsletters.</p>
+            {% endif %}
+        </div>
         {% endif %}
     </div>
-    {% endif %}
 </div>
 {% endblock %}

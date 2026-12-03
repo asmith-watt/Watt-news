@@ -1,58 +1,60 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="mb-6">
-    <a href="{{ url_for('admin.news_sources', pub_id=publication.id) }}" class="text-blue-600 hover:underline">&larr; Back to Sources</a>
-</div>
+<div class="cd">
+    <a href="{{ url_for('admin.news_sources', pub_id=publication.id) }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        News sources
+    </a>
 
-<div class="mb-6 flex justify-between items-center">
-    <h1 class="text-3xl font-bold text-gray-800">Source Audits &mdash; {{ publication.name }}</h1>
-    <form method="POST" action="{{ url_for('admin.trigger_source_audit', pub_id=publication.id) }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="px-4 py-2 bg-purple-600 text-white rounded hover:bg-purple-700">
-            Run New Audit
-        </button>
-    </form>
-</div>
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">Source audits</h1>
+            <div class="cd-sub"><span><b style="color:var(--ink);font-weight:600">{{ publication.name }}</b></span></div>
+        </div>
+        <form method="POST" action="{{ url_for('admin.trigger_source_audit', pub_id=publication.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="cd-btn cd-btn--solid">Run new audit</button>
+        </form>
+    </header>
 
-<div class="bg-white shadow-md rounded-lg overflow-hidden">
-    {% if audits %}
-    <div class="overflow-x-auto">
-    <table class="min-w-full">
-        <thead class="bg-gray-50">
-            <tr>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Run</th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Health</th>
-                <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Coverage</th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Summary</th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase"></th>
-            </tr>
-        </thead>
-        <tbody class="divide-y divide-gray-200">
-            {% for audit in audits %}
-            <tr class="hover:bg-gray-50">
-                <td class="px-4 py-4 text-sm text-gray-600">{{ audit.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</td>
-                <td class="px-4 py-4">
-                    {% set sc = {'completed': 'bg-green-100 text-green-800', 'running': 'bg-blue-100 text-blue-800', 'pending': 'bg-gray-100 text-gray-700', 'failed': 'bg-red-100 text-red-800'} %}
-                    <span class="px-2 py-1 text-xs rounded-full {{ sc.get(audit.status, 'bg-gray-100 text-gray-700') }}">{{ audit.status }}</span>
-                </td>
-                <td class="px-4 py-4 text-center text-sm">{{ audit.health_score if audit.health_score is not none else '--' }}</td>
-                <td class="px-4 py-4 text-center text-sm">{{ audit.coverage_score if audit.coverage_score is not none else '--' }}</td>
-                <td class="px-4 py-4 text-sm text-gray-600">{{ (audit.summary or '')[:120] }}</td>
-                <td class="px-4 py-4 text-sm">
-                    <a href="{{ url_for('admin.source_audit_detail', pub_id=publication.id, audit_id=audit.id) }}"
-                       class="text-blue-600 hover:underline">View</a>
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+    {% set sc = {'completed': 'cd-badge--ok', 'running': 'cd-badge--info', 'pending': '', 'failed': 'cd-badge--bad'} %}
+    <div class="cd-panel cd-panel--solo">
+        {% if audits %}
+        <table class="cd-table cd-table--fit" style="min-width:760px">
+            <thead>
+                <tr>
+                    <th>Run</th>
+                    <th>Status</th>
+                    <th style="text-align:right">Health</th>
+                    <th style="text-align:right">Coverage</th>
+                    <th>Summary</th>
+                    <th><span class="sr-only">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for audit in audits %}
+                <tr>
+                    <td class="cd-meta num" style="white-space:nowrap">{{ audit.created_at.strftime('%b %-d, %Y %H:%M') }} UTC</td>
+                    <td><span class="cd-badge {{ sc.get(audit.status, '') }}">{{ audit.status|capitalize }}</span></td>
+                    <td class="num" style="text-align:right">{{ audit.health_score if audit.health_score is not none else '—' }}</td>
+                    <td class="num" style="text-align:right">{{ audit.coverage_score if audit.coverage_score is not none else '—' }}</td>
+                    <td class="cd-meta">{{ (audit.summary or '')[:120] }}</td>
+                    <td>
+                        <div class="cd-row-actions">
+                            <a href="{{ url_for('admin.source_audit_detail', pub_id=publication.id, audit_id=audit.id) }}" class="cd-link">View</a>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="cd-empty">
+            <h2>No audits yet</h2>
+            <p>Run one to check whether this publication is watching the right places and whether each source is configured correctly.</p>
+        </div>
+        {% endif %}
     </div>
-    {% else %}
-    <div class="px-6 py-12 text-center text-gray-500">
-        No audits yet. Run one to check whether this publication is watching the right places and whether each source is configured correctly.
-    </div>
-    {% endif %}
 </div>
 {% endblock %}

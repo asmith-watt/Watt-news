@@ -1,83 +1,82 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="mb-6">
-    <a href="{{ url_for('admin.publications') }}" class="text-blue-600 hover:underline">&larr; Back to Publications</a>
-</div>
-
-<div class="mb-6 flex justify-between items-center">
-    <h1 class="text-3xl font-bold text-gray-800">Author Profiles for {{ publication.name }}</h1>
-    <a href="{{ url_for('admin.new_author_profile', pub_id=publication.id) }}"
-       class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">
-        New Author
+<div class="cd">
+    <a href="{{ url_for('admin.publications') }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Publications
     </a>
-</div>
 
-<div class="bg-white shadow-md rounded-lg overflow-hidden">
-    {% if profiles %}
-    <div class="divide-y divide-gray-200">
-        {% for profile in profiles %}
-        <div class="px-6 py-4 hover:bg-gray-50">
-            <div class="flex justify-between items-start">
-                <div class="flex-1 min-w-0 mr-4">
-                    <div class="flex items-center space-x-2 mb-1">
-                        <h3 class="text-lg font-medium text-gray-900">{{ profile.name }}</h3>
-                        {% if profile.is_default %}
-                        <span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 rounded-full">Default</span>
-                        {% endif %}
-                        <span class="px-2 py-0.5 text-xs rounded-full {% if profile.is_active %}bg-green-100 text-green-800{% else %}bg-red-100 text-red-800{% endif %}">
-                            {% if profile.is_active %}Active{% else %}Inactive{% endif %}
-                        </span>
-                    </div>
-                    {% if profile.style_guide %}
-                    <p class="text-sm text-gray-600 mt-1">{{ profile.style_guide[:200] }}{% if profile.style_guide|length > 200 %}...{% endif %}</p>
-                    {% else %}
-                    <p class="text-sm text-gray-400 italic mt-1">Style guide not yet generated</p>
-                    {% endif %}
-                    <p class="text-xs text-gray-400 mt-2">
-                        {{ (profile.sample_articles or [])|length }} sample article(s)
-                        &middot; Created {{ profile.created_at.strftime('%b %d, %Y') }}
-                    </p>
-                </div>
-                <div class="flex items-center space-x-2 flex-shrink-0">
-                    {% if profile.sample_articles %}
-                    <button onclick="regenerateGuide({{ profile.id }})" id="regen-btn-{{ profile.id }}"
-                            class="px-3 py-1 text-sm bg-purple-100 text-purple-700 rounded hover:bg-purple-200">
-                        {% if profile.style_guide %}Regenerate{% else %}Generate{% endif %} Guide
-                    </button>
-                    {% endif %}
-                    <a href="{{ url_for('admin.edit_author_profile', pub_id=publication.id, id=profile.id) }}"
-                       class="px-3 py-1 text-sm text-blue-600 hover:underline">Edit</a>
-                    <form method="POST" action="{{ url_for('admin.delete_author_profile', pub_id=publication.id, id=profile.id) }}"
-                          class="inline"
-                          onsubmit="return confirm('Are you sure you want to delete this author profile?');">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="px-3 py-1 text-sm text-red-600 hover:underline">Delete</button>
-                    </form>
-                </div>
-            </div>
-            {% if profile.style_guide %}
-            <details class="mt-3">
-                <summary class="text-xs text-gray-400 cursor-pointer hover:text-gray-600">View full style guide</summary>
-                <div class="mt-2 p-4 bg-gray-50 rounded text-sm text-gray-700 whitespace-pre-line">{{ profile.style_guide }}</div>
-            </details>
-            {% endif %}
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">Author profiles</h1>
+            <div class="cd-sub"><span><b style="color:var(--ink);font-weight:600">{{ publication.name }}</b></span></div>
         </div>
-        {% endfor %}
+        <a href="{{ url_for('admin.new_author_profile', pub_id=publication.id) }}" class="cd-btn cd-btn--solid">New author</a>
+    </header>
+
+    <div class="cd-panel cd-panel--solo">
+        {% if profiles %}
+        <table class="cd-table cd-table--fit">
+            <tbody>
+                {% for profile in profiles %}
+                <tr>
+                    <td style="vertical-align:top">
+                        <div class="cd-row" style="margin-bottom:4px">
+                            <span class="cd-strong" style="font-size:15px">{{ profile.name }}</span>
+                            {% if profile.is_default %}<span class="cd-badge cd-badge--info">Default</span>{% endif %}
+                            <span class="cd-badge {% if profile.is_active %}cd-badge--ok{% else %}cd-badge--bad{% endif %}">
+                                {% if profile.is_active %}Active{% else %}Inactive{% endif %}
+                            </span>
+                        </div>
+                        {% if profile.style_guide %}
+                        <p style="margin:0; color:var(--ink-soft); font-size:13.5px; max-width:80ch">{{ profile.style_guide[:200] }}{% if profile.style_guide|length > 200 %}…{% endif %}</p>
+                        {% else %}
+                        <p class="cd-muted" style="margin:0; font-size:13.5px">Style guide not generated yet</p>
+                        {% endif %}
+                        <p class="cd-help">
+                            {{ (profile.sample_articles or [])|length }} sample article{{ '' if (profile.sample_articles or [])|length == 1 else 's' }}, created {{ profile.created_at.strftime('%b %-d, %Y') }}
+                        </p>
+                        {% if profile.style_guide %}
+                        <details class="cd-raw" style="margin-top:8px">
+                            <summary>View full style guide</summary>
+                            <div class="cd-panel-soft" style="margin-top:8px; white-space:pre-line; font-size:13.5px; color:var(--ink-soft)">{{ profile.style_guide }}</div>
+                        </details>
+                        {% endif %}
+                    </td>
+                    <td style="width:1%; vertical-align:top">
+                        <div class="cd-row-actions">
+                            {% if profile.sample_articles %}
+                            <button onclick="regenerateGuide({{ profile.id }})" id="regen-btn-{{ profile.id }}" class="cd-btn cd-btn--sm">
+                                {% if profile.style_guide %}Regenerate guide{% else %}Generate guide{% endif %}
+                            </button>
+                            {% endif %}
+                            <a href="{{ url_for('admin.edit_author_profile', pub_id=publication.id, id=profile.id) }}" class="cd-link">Edit</a>
+                            <form method="POST" action="{{ url_for('admin.delete_author_profile', pub_id=publication.id, id=profile.id) }}"
+                                  onsubmit="return confirm('Are you sure you want to delete this author profile?');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="cd-link cd-link--danger">Delete</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="cd-empty">
+            <h2>No author profiles yet</h2>
+            <p>Create one to write articles in a consistent voice.</p>
+        </div>
+        {% endif %}
     </div>
-    {% else %}
-    <div class="px-6 py-12 text-center text-gray-500">
-        No author profiles found. Create one to start generating content with a consistent voice.
-    </div>
-    {% endif %}
 </div>
 
 <script>
 function regenerateGuide(profileId) {
     const btn = document.getElementById('regen-btn-' + profileId);
     btn.disabled = true;
-    btn.textContent = 'Generating...';
-    btn.classList.add('opacity-50', 'cursor-not-allowed');
+    btn.textContent = 'Generating…';
 
     fetch('{{ url_for("admin.author_profiles", pub_id=publication.id) }}/' + profileId + '/generate-guide', {
         method: 'POST',
@@ -86,20 +85,18 @@ function regenerateGuide(profileId) {
     .then(r => r.json())
     .then(data => {
         if (data.success) {
-            btn.textContent = 'Generating... Reload shortly';
+            btn.textContent = 'Generating… reload shortly';
             setTimeout(() => location.reload(), 15000);
         } else {
             alert('Error: ' + (data.error || 'Unknown error'));
             btn.disabled = false;
-            btn.textContent = 'Regenerate Guide';
-            btn.classList.remove('opacity-50', 'cursor-not-allowed');
+            btn.textContent = 'Regenerate guide';
         }
     })
     .catch(err => {
         alert('Error: ' + err);
         btn.disabled = false;
-        btn.textContent = 'Regenerate Guide';
-        btn.classList.remove('opacity-50', 'cursor-not-allowed');
+        btn.textContent = 'Regenerate guide';
     });
 }
 </script>

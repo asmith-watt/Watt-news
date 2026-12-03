@@ -1,111 +1,132 @@
 {% extends "base.html" %}
 
+{% macro score_color(score) -%}
+    {%- if score is none -%}var(--muted){%- elif score >= 80 -%}var(--accent){%- elif score >= 50 -%}var(--grain){%- else -%}var(--brick){%- endif -%}
+{%- endmacro %}
+
 {% block content %}
-<div class="mb-6">
-    <a href="{{ url_for('admin.source_audits', pub_id=publication.id) }}" class="text-blue-600 hover:underline">&larr; Back to Audit History</a>
-</div>
+<div class="cd">
+    <a href="{{ url_for('admin.source_audits', pub_id=publication.id) }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Source audits
+    </a>
 
-<div class="mb-6">
-    <h1 class="text-3xl font-bold text-gray-800">Source Audit &mdash; {{ publication.name }}</h1>
-    <p class="text-sm text-gray-500 mt-1">Run {{ audit.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</p>
-</div>
-
-{% if audit.status in ['pending', 'running'] %}
-<div class="bg-blue-50 border border-blue-200 rounded-lg px-6 py-8 text-center">
-    <p class="text-blue-800 font-medium">Audit is {{ audit.status }}&hellip;</p>
-    <p class="text-blue-600 text-sm mt-1">This can take a couple of minutes (live source probes + coverage analysis). Refresh to check.</p>
-    <a href="{{ url_for('admin.source_audit_detail', pub_id=publication.id, audit_id=audit.id) }}"
-       class="inline-block mt-4 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">Refresh</a>
-</div>
-{% elif audit.status == 'failed' %}
-<div class="bg-red-50 border border-red-200 rounded-lg px-6 py-6">
-    <p class="text-red-800 font-medium">Audit failed.</p>
-    <p class="text-red-600 text-sm mt-1">{{ audit.message or 'No detail available.' }}</p>
-</div>
-{% else %}
-
-<!-- Scores + summary -->
-<div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-    <div class="bg-white shadow rounded-lg p-5">
-        <p class="text-xs uppercase text-gray-500">Technical Health</p>
-        <p class="text-3xl font-bold {% if audit.health_score is none %}text-gray-400{% elif audit.health_score >= 80 %}text-green-600{% elif audit.health_score >= 50 %}text-yellow-600{% else %}text-red-600{% endif %}">
-            {{ audit.health_score if audit.health_score is not none else '--' }}<span class="text-lg text-gray-400">/100</span>
-        </p>
-        <p class="text-xs text-gray-500 mt-1">Are sources correctly configured &amp; reachable?</p>
-    </div>
-    <div class="bg-white shadow rounded-lg p-5">
-        <p class="text-xs uppercase text-gray-500">Coverage</p>
-        <p class="text-3xl font-bold {% if audit.coverage_score is none %}text-gray-400{% elif audit.coverage_score >= 80 %}text-green-600{% elif audit.coverage_score >= 50 %}text-yellow-600{% else %}text-red-600{% endif %}">
-            {{ audit.coverage_score if audit.coverage_score is not none else '--' }}<span class="text-lg text-gray-400">/100</span>
-        </p>
-        <p class="text-xs text-gray-500 mt-1">Are the right places being watched?</p>
-    </div>
-    <div class="bg-white shadow rounded-lg p-5">
-        <p class="text-xs uppercase text-gray-500">Findings</p>
-        <p class="text-3xl font-bold text-gray-800">{{ findings|length }}</p>
-        <p class="text-xs text-gray-500 mt-1">
-            <span class="text-red-600 font-medium">{{ severity_counts.get('critical', 0) }} critical</span> &middot;
-            <span class="text-yellow-600 font-medium">{{ severity_counts.get('warning', 0) }} warning</span> &middot;
-            <span class="text-gray-500">{{ severity_counts.get('info', 0) }} info</span>
-        </p>
-    </div>
-</div>
-
-{% if audit.summary %}
-<div class="bg-white shadow rounded-lg p-5 mb-6">
-    <p class="text-sm text-gray-700">{{ audit.summary }}</p>
-</div>
-{% endif %}
-
-<!-- Findings -->
-{% set sev_badge = {'critical': 'bg-red-100 text-red-800', 'warning': 'bg-yellow-100 text-yellow-800', 'info': 'bg-gray-100 text-gray-600'} %}
-{% set cat_label = {'technical': 'Technical', 'config': 'Config', 'yield': 'Yield', 'coverage': 'Coverage'} %}
-
-{% if findings %}
-<div class="space-y-3">
-    {% for f in findings %}
-    <div class="bg-white shadow rounded-lg p-5 border-l-4 {% if f.severity == 'critical' %}border-red-500{% elif f.severity == 'warning' %}border-yellow-400{% else %}border-gray-300{% endif %}">
-        <div class="flex justify-between items-start">
-            <div class="flex-1">
-                <div class="flex items-center gap-2 mb-1">
-                    <span class="px-2 py-0.5 text-xs rounded-full {{ sev_badge.get(f.severity, 'bg-gray-100 text-gray-600') }}">{{ f.severity }}</span>
-                    <span class="px-2 py-0.5 text-xs rounded-full bg-blue-50 text-blue-700">{{ cat_label.get(f.category, f.category) }}</span>
-                    {% if f.source_name %}<span class="text-xs text-gray-500">{{ f.source_name }}</span>{% endif %}
-                </div>
-                <p class="font-semibold text-gray-800">{{ f.title }}</p>
-                <p class="text-sm text-gray-600 mt-1">{{ f.detail }}</p>
-                <p class="text-sm text-gray-500 mt-1"><span class="font-medium">Recommendation:</span> {{ f.recommendation }}</p>
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">Source audit</h1>
+            <div class="cd-sub">
+                <span><b style="color:var(--ink);font-weight:600">{{ publication.name }}</b></span>
+                <span class="num">Run {{ audit.created_at.strftime('%b %-d, %Y %H:%M') }} UTC</span>
             </div>
-            <div class="ml-4 flex-shrink-0">
-                {% if f.action %}
-                    {% if f.applied %}
-                        <span class="px-3 py-1 text-xs rounded-full bg-green-100 text-green-800">Applied</span>
-                    {% else %}
-                        <form method="POST" action="{{ url_for('admin.apply_audit_finding', pub_id=publication.id, audit_id=audit.id) }}"
-                              onsubmit="return confirm('Apply this fix?');">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <input type="hidden" name="finding_id" value="{{ f.id }}">
-                            <button type="submit" class="px-3 py-1 text-sm bg-purple-600 text-white rounded hover:bg-purple-700">
-                                {% if f.action.type == 'add_source' %}Add source
-                                {% elif f.action.type == 'update_url' %}Update URL
-                                {% elif f.action.type == 'deactivate_source' %}Deactivate
-                                {% elif f.action.type == 'delete_duplicate' %}Delete duplicate
-                                {% elif f.action.type == 'fix_source_type' %}Fix type
-                                {% else %}Apply{% endif %}
-                            </button>
-                        </form>
-                    {% endif %}
-                {% endif %}
+        </div>
+    </header>
+
+    {% if audit.status in ['pending', 'running'] %}
+    <div class="cd-notice is-working cd-run">
+        <span class="cd-spin" aria-hidden="true"></span>
+        <div class="cd-run-body">
+            <div class="cd-run-line"><span class="cd-run-title">Audit is {{ audit.status }}</span></div>
+            <p style="margin:4px 0 0; font-size:13px">This can take a couple of minutes (live source probes and coverage analysis). Refresh to check.</p>
+        </div>
+        <a href="{{ url_for('admin.source_audit_detail', pub_id=publication.id, audit_id=audit.id) }}" class="cd-btn cd-btn--sm">Refresh</a>
+    </div>
+    {% elif audit.status == 'failed' %}
+    <div class="cd-notice is-error">
+        <div>
+            <div style="font-weight:600">Audit failed</div>
+            <p style="margin:2px 0 0; font-size:13px">{{ audit.message or 'No detail available.' }}</p>
+        </div>
+    </div>
+    {% else %}
+
+    <!-- Scores and summary -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4" style="margin-bottom:16px">
+        <div class="cd-card cd-card-pad">
+            <h2 class="cd-h2">Technical health</h2>
+            <p class="num" style="margin:8px 0 0; font-size:30px; font-weight:600; letter-spacing:-0.02em; line-height:1; color:{{ score_color(audit.health_score) }}">
+                {{ audit.health_score if audit.health_score is not none else '—' }}<span style="font-size:15px; font-weight:500; color:var(--muted)"> / 100</span>
+            </p>
+            <p class="cd-help">Are sources configured correctly and reachable?</p>
+        </div>
+        <div class="cd-card cd-card-pad">
+            <h2 class="cd-h2">Coverage</h2>
+            <p class="num" style="margin:8px 0 0; font-size:30px; font-weight:600; letter-spacing:-0.02em; line-height:1; color:{{ score_color(audit.coverage_score) }}">
+                {{ audit.coverage_score if audit.coverage_score is not none else '—' }}<span style="font-size:15px; font-weight:500; color:var(--muted)"> / 100</span>
+            </p>
+            <p class="cd-help">Are the right places being watched?</p>
+        </div>
+        <div class="cd-card cd-card-pad">
+            <h2 class="cd-h2">Findings</h2>
+            <p class="num" style="margin:8px 0 0; font-size:30px; font-weight:600; letter-spacing:-0.02em; line-height:1">{{ findings|length }}</p>
+            <div class="cd-chips" style="margin-top:8px">
+                <span class="cd-badge cd-badge--bad num">{{ severity_counts.get('critical', 0) }} critical</span>
+                <span class="cd-badge cd-badge--warn num">{{ severity_counts.get('warning', 0) }} warning</span>
+                <span class="cd-badge num">{{ severity_counts.get('info', 0) }} info</span>
             </div>
         </div>
     </div>
-    {% endfor %}
-</div>
-{% else %}
-<div class="bg-white shadow rounded-lg px-6 py-12 text-center text-gray-500">
-    No findings &mdash; sources look healthy and well-targeted.
-</div>
-{% endif %}
 
-{% endif %}
+    {% if audit.summary %}
+    <div class="cd-card cd-card-pad" style="margin-bottom:24px">
+        <p style="margin:0; color:var(--ink-soft); max-width:80ch; line-height:1.6">{{ audit.summary }}</p>
+    </div>
+    {% endif %}
+
+    <!-- Findings -->
+    {% set sev_badge = {'critical': 'cd-badge--bad', 'warning': 'cd-badge--warn', 'info': ''} %}
+    {% set cat_label = {'technical': 'Technical', 'config': 'Config', 'yield': 'Yield', 'coverage': 'Coverage'} %}
+
+    {% if findings %}
+    <div class="cd-panel cd-panel--solo">
+        <table class="cd-table cd-table--fit">
+            <tbody>
+                {% for f in findings %}
+                <tr>
+                    <td style="vertical-align:top; box-shadow:inset 3px 0 0 {% if f.severity == 'critical' %}var(--brick){% elif f.severity == 'warning' %}var(--grain-line){% else %}var(--line){% endif %}">
+                        <div class="cd-row" style="margin-bottom:6px">
+                            <span class="cd-badge {{ sev_badge.get(f.severity, '') }}">{{ f.severity|capitalize }}</span>
+                            <span class="cd-badge cd-badge--info">{{ cat_label.get(f.category, f.category) }}</span>
+                            {% if f.source_name %}<span class="cd-muted cd-small">{{ f.source_name }}</span>{% endif %}
+                        </div>
+                        <p class="cd-strong" style="margin:0; font-size:14.5px">{{ f.title }}</p>
+                        <p style="margin:4px 0 0; color:var(--ink-soft); font-size:13.5px; max-width:90ch">{{ f.detail }}</p>
+                        <p style="margin:6px 0 0; color:var(--ink-soft); font-size:13.5px; max-width:90ch"><b style="font-weight:600; color:var(--ink)">Recommendation:</b> {{ f.recommendation }}</p>
+                    </td>
+                    <td style="width:1%; vertical-align:top">
+                        {% if f.action %}
+                            {% if f.applied %}
+                            <span class="cd-badge cd-badge--ok">Applied</span>
+                            {% else %}
+                            <form method="POST" action="{{ url_for('admin.apply_audit_finding', pub_id=publication.id, audit_id=audit.id) }}"
+                                  onsubmit="return confirm('Apply this fix?');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="finding_id" value="{{ f.id }}">
+                                <button type="submit" class="cd-btn cd-btn--sm cd-btn--soft">
+                                    {% if f.action.type == 'add_source' %}Add source
+                                    {% elif f.action.type == 'update_url' %}Update URL
+                                    {% elif f.action.type == 'deactivate_source' %}Deactivate
+                                    {% elif f.action.type == 'delete_duplicate' %}Delete duplicate
+                                    {% elif f.action.type == 'fix_source_type' %}Fix type
+                                    {% else %}Apply{% endif %}
+                                </button>
+                            </form>
+                            {% endif %}
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="cd-panel cd-panel--solo">
+        <div class="cd-empty">
+            <h2>No findings</h2>
+            <p>Sources look healthy and well targeted.</p>
+        </div>
+    </div>
+    {% endif %}
+
+    {% endif %}
+</div>
 {% endblock %}

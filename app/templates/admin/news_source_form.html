@@ -1,238 +1,238 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="max-w-2xl mx-auto">
-    <div class="mb-4">
-        <a href="{{ url_for('admin.news_sources', pub_id=publication.id) }}" class="text-blue-600 hover:underline">&larr; Back to Sources</a>
-    </div>
+<style>
+    .ns-docs { font-size: 13px; color: var(--ink-soft); }
+    .ns-docs p { margin: 0 0 12px; }
+    .ns-docs-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--ink); }
+    .ns-docs h4 { margin: 16px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .ns-docs table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+    .ns-docs th { padding: 5px 8px 5px 0; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line-strong); }
+    .ns-docs td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .ns-docs .ns-key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); white-space: nowrap; }
+    .ns-assist { margin: 0 0 12px; padding: 16px 18px; border-radius: var(--radius-lg); background: var(--accent-wash); border: 1px solid var(--accent-line); }
+    .ns-assist-title { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--accent); }
+    .ns-log { display: grid; gap: 10px; max-height: 24rem; overflow-y: auto; }
+    .ns-log:not(:empty) { margin-bottom: 12px; }
+    .ns-bubble { padding: 10px 12px; border-radius: var(--radius); font-size: 13.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); }
+    .ns-bubble--assistant { border-color: var(--accent-line); }
+    .ns-who { margin-bottom: 3px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .ns-bubble--assistant .ns-who { color: var(--accent); }
+    .ns-sub { margin-top: 8px; font-size: 12px; color: var(--ink-soft); }
+    .ns-sub summary { cursor: pointer; color: var(--accent); }
+    .ns-sub ul { margin: 4px 0 0 18px; list-style: disc; word-break: break-all; }
+    button.cd-chip { font: inherit; font-size: 12.5px; cursor: pointer; }
+    button.cd-chip:hover { border-color: var(--accent-line); color: var(--accent); background: var(--surface); }
+    .ns-result { display: block; margin-top: 10px; }
+    .ns-result ul { margin: 4px 0 0 18px; list-style: disc; font-size: 12px; word-break: break-all; }
+</style>
+<div class="cd cd-narrow">
+    <a href="{{ url_for('admin.news_sources', pub_id=publication.id) }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Back to sources
+    </a>
 
-    <div class="bg-white shadow-md rounded-lg p-8">
-        <h1 class="text-2xl font-bold mb-6">{% if source %}Edit{% else %}New{% endif %} News Source</h1>
-        <p class="text-gray-600 mb-6">Publication: <strong>{{ publication.name }}</strong></p>
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">{% if source %}Edit news source{% else %}New news source{% endif %}</h1>
+            <div class="cd-sub"><span>For <b style="color:var(--ink-soft);font-weight:600">{{ publication.name }}</b></span></div>
+        </div>
+    </header>
 
+    <div class="cd-card cd-form-card">
         <form method="POST" action="">
             {{ form.hidden_tag() }}
 
-            <div class="mb-4">
-                {{ form.name.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.name(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.name.errors %}
-                    {% for error in form.name.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
+            <div class="cd-field">
+                {{ form.name.label(class="cd-label") }}
+                {{ form.name(class="cd-input") }}
+                {% for error in form.name.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
             </div>
 
-            <div class="mb-4">
-                {{ form.source_type.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.source_type(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.source_type.errors %}
-                    {% for error in form.source_type.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">Select the type of source</p>
+            <div class="cd-field">
+                {{ form.source_type.label(class="cd-label") }}
+                {{ form.source_type(class="cd-input") }}
+                {% for error in form.source_type.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+                <p class="cd-help">The kind of source: RSS feed, website, keyword search and so on.</p>
             </div>
 
-            <div class="mb-4">
-                {{ form.url.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.url(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500") }}
-                {% if form.url.errors %}
-                    {% for error in form.url.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
+            <div class="cd-field">
+                {{ form.url.label(class="cd-label") }}
+                {{ form.url(class="cd-input") }}
+                {% for error in form.url.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
             </div>
 
-            <div class="mb-4">
-                {{ form.keywords.label(class="block text-gray-700 font-bold mb-2") }}
-                {{ form.keywords(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500", rows="4") }}
-                {% if form.keywords.errors %}
-                    {% for error in form.keywords.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <p class="text-gray-500 text-sm mt-1">For Keyword Search sources: enter keywords comma-separated (e.g., "AI, machine learning, automation")</p>
+            <div class="cd-field">
+                {{ form.keywords.label(class="cd-label") }}
+                {{ form.keywords(class="cd-textarea", rows="4") }}
+                {% for error in form.keywords.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+                <p class="cd-help">For keyword search sources: comma-separated keywords, for example "AI, machine learning, automation".</p>
             </div>
 
-            <div class="mb-4">
-                <div class="flex items-center justify-between mb-2">
-                    {{ form.config_json.label(class="block text-gray-700 font-bold") }}
-                    <div class="flex items-center space-x-3">
-                        <button type="button" onclick="document.getElementById('config-assistant').classList.toggle('hidden')"
-                                class="text-sm text-purple-700 hover:text-purple-900 hover:underline font-semibold">
-                            Config Assistant
-                        </button>
-                        <button type="button" onclick="document.getElementById('config-docs').classList.toggle('hidden')"
-                                class="text-sm text-blue-600 hover:text-blue-800 hover:underline">
-                            Show/Hide Documentation
-                        </button>
-                    </div>
+            <div class="cd-field">
+                <div class="cd-row" style="margin-bottom:6px">
+                    {{ form.config_json.label(class="cd-label", style="margin:0") }}
+                    <span class="cd-spacer"></span>
+                    <button type="button" onclick="document.getElementById('config-assistant').classList.toggle('hidden')"
+                            class="cd-link">Config assistant</button>
+                    <button type="button" onclick="document.getElementById('config-docs').classList.toggle('hidden')"
+                            class="cd-link cd-link--muted" style="margin-left:10px">Show or hide reference</button>
                 </div>
 
                 <!-- Conversational config builder -->
-                <div id="config-assistant" class="hidden mb-4 border border-purple-200 bg-purple-50 rounded-lg p-4">
-                    <h3 class="font-bold text-purple-900 mb-1">Config Assistant</h3>
-                    <p class="text-sm text-gray-700 mb-3">
+                <div id="config-assistant" class="hidden ns-assist">
+                    <h3 class="ns-assist-title">Config assistant</h3>
+                    <p class="cd-small" style="margin:0 0 12px; color:var(--ink-soft)">
                         Describe what you want to pull in and the assistant will look at the source
-                        itself &mdash; the landing page, the PDF URLs, the API response &mdash; and build the
+                        itself (the landing page, the PDF URLs, the API response) and build the
                         JSON for you. Ask follow-up questions to refine it.
                     </p>
 
-                    <div id="assistant-log" class="space-y-3 mb-3 max-h-96 overflow-y-auto"></div>
+                    <div id="assistant-log" class="ns-log"></div>
 
-                    <div id="assistant-suggestions" class="flex flex-wrap gap-2 mb-3">
-                        <button type="button" class="assistant-chip text-xs px-2 py-1 bg-white border border-purple-300 rounded-full text-purple-800 hover:bg-purple-100">
-                            Set this source up from its URL
-                        </button>
-                        <button type="button" class="assistant-chip text-xs px-2 py-1 bg-white border border-purple-300 rounded-full text-purple-800 hover:bg-purple-100">
-                            I want the monthly PDF report from this site
-                        </button>
-                        <button type="button" class="assistant-chip text-xs px-2 py-1 bg-white border border-purple-300 rounded-full text-purple-800 hover:bg-purple-100">
-                            Why is my current config finding nothing?
-                        </button>
+                    <div id="assistant-suggestions" class="cd-chips" style="margin-bottom:12px">
+                        <button type="button" class="assistant-chip cd-chip">Set this source up from its URL</button>
+                        <button type="button" class="assistant-chip cd-chip">I want the monthly PDF report from this site</button>
+                        <button type="button" class="assistant-chip cd-chip">Why is my current config finding nothing?</button>
                     </div>
 
-                    <div class="flex space-x-2">
-                        <textarea id="assistant-input" rows="2" placeholder="e.g. I want the monthly USDA feed grain outlook, focused on corn prices"
-                                  class="flex-1 px-3 py-2 border border-purple-300 rounded-lg text-sm focus:outline-none focus:border-purple-500"></textarea>
-                        <button type="button" id="assistant-send"
-                                class="px-4 py-2 bg-purple-600 text-white rounded hover:bg-purple-700 text-sm self-stretch">
-                            Send
-                        </button>
+                    <div class="cd-row" style="flex-wrap:nowrap; align-items:stretch">
+                        <textarea id="assistant-input" rows="2" placeholder="For example: I want the monthly USDA feed grain outlook, focused on corn prices"
+                                  class="cd-textarea" style="flex:1; font-size:13.5px"></textarea>
+                        <button type="button" id="assistant-send" class="cd-btn cd-btn--solid">Send</button>
                     </div>
-                    <p class="text-xs text-gray-500 mt-2">
+                    <p class="cd-help">
                         The assistant reads the source name, type, URL, keywords and config exactly as
-                        they are typed in this form right now &mdash; no need to save first.
+                        they are typed in this form right now, so there's no need to save first. Press Cmd+Enter to send.
                     </p>
                 </div>
 
                 <!-- Inline documentation panel -->
-                <div id="config-docs" class="hidden mb-4 border border-blue-200 bg-blue-50 rounded-lg p-4 text-sm">
-                    <h3 class="font-bold text-blue-900 mb-2">Data Source Configuration Reference</h3>
-                    <p class="text-gray-700 mb-3">Required for <strong>Data</strong> source type. The JSON config tells the scraper how to find PDF reports and analyze them with Claude.</p>
+                <div id="config-docs" class="hidden cd-panel-soft ns-docs" style="margin:0 0 12px">
+                    <h3 class="ns-docs-title">Data source configuration reference</h3>
+                    <p>Required for <strong>Data</strong> source type. The JSON config tells the scraper how to find PDF reports and analyze them with Claude.</p>
 
-                    <h4 class="font-semibold text-blue-800 mt-3 mb-1">Required Fields</h4>
-                    <table class="w-full text-left text-xs border-collapse mb-3">
+                    <h4>Required fields</h4>
+                    <table>
                         <thead>
-                            <tr class="border-b border-blue-200">
-                                <th class="py-1 pr-2 text-blue-900">Field</th>
-                                <th class="py-1 pr-2 text-blue-900">Type</th>
-                                <th class="py-1 text-blue-900">Description</th>
+                            <tr>
+                                <th>Field</th>
+                                <th>Type</th>
+                                <th>Description</th>
                             </tr>
                         </thead>
-                        <tbody class="text-gray-700">
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">discovery_mode</td>
-                                <td class="py-1 pr-2">string</td>
-                                <td class="py-1"><code class="bg-blue-100 px-1 rounded">url_pattern</code>, <code class="bg-blue-100 px-1 rounded">landing_page</code>, or <code class="bg-blue-100 px-1 rounded">api</code></td>
+                        <tbody>
+                            <tr>
+                                <td>discovery_mode</td>
+                                <td>string</td>
+                                <td><code class="cd-code">url_pattern</code>, <code class="cd-code">landing_page</code>, or <code class="cd-code">api</code></td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">document_type</td>
-                                <td class="py-1 pr-2">string</td>
-                                <td class="py-1"><code class="bg-blue-100 px-1 rounded">pdf</code> (only supported type)</td>
+                            <tr>
+                                <td>document_type</td>
+                                <td>string</td>
+                                <td><code class="cd-code">pdf</code> (only supported type)</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">report_name</td>
-                                <td class="py-1 pr-2">string</td>
-                                <td class="py-1">Human-readable name (e.g. "WASDE")</td>
+                            <tr>
+                                <td>report_name</td>
+                                <td>string</td>
+                                <td>Human-readable name (e.g. "WASDE")</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">publisher</td>
-                                <td class="py-1 pr-2">string</td>
-                                <td class="py-1">Organization name (e.g. "USDA")</td>
+                            <tr>
+                                <td>publisher</td>
+                                <td>string</td>
+                                <td>Organization name (e.g. "USDA")</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">cadence</td>
-                                <td class="py-1 pr-2">string</td>
-                                <td class="py-1"><code class="bg-blue-100 px-1 rounded">monthly</code>, weekly, quarterly</td>
+                            <tr>
+                                <td>cadence</td>
+                                <td>string</td>
+                                <td><code class="cd-code">monthly</code>, weekly, quarterly</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">analysis_prompt</td>
-                                <td class="py-1 pr-2">string</td>
-                                <td class="py-1">Full Claude prompt for analyzing the report</td>
+                            <tr>
+                                <td>analysis_prompt</td>
+                                <td>string</td>
+                                <td>Full Claude prompt for analyzing the report</td>
                             </tr>
                         </tbody>
                     </table>
 
-                    <h4 class="font-semibold text-blue-800 mt-3 mb-1">Mode-Specific Fields</h4>
-                    <table class="w-full text-left text-xs border-collapse mb-3">
+                    <h4>Mode-specific fields</h4>
+                    <table>
                         <thead>
-                            <tr class="border-b border-blue-200">
-                                <th class="py-1 pr-2 text-blue-900">Field</th>
-                                <th class="py-1 pr-2 text-blue-900">When Required</th>
-                                <th class="py-1 text-blue-900">Description</th>
+                            <tr>
+                                <th>Field</th>
+                                <th>When required</th>
+                                <th>Description</th>
                             </tr>
                         </thead>
-                        <tbody class="text-gray-700">
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">url_pattern</td>
-                                <td class="py-1 pr-2">url_pattern mode</td>
-                                <td class="py-1">URL with <code class="bg-blue-100 px-1 rounded">{MMYY}</code> placeholder (e.g. <code class="bg-blue-100 px-1 rounded text-xs">https://example.gov/report{MMYY}.pdf</code>)</td>
+                        <tbody>
+                            <tr>
+                                <td>url_pattern</td>
+                                <td>url_pattern mode</td>
+                                <td>URL with <code class="cd-code">{MMYY}</code> placeholder (e.g. <code class="cd-code">https://example.gov/report{MMYY}.pdf</code>)</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">landing_page_url</td>
-                                <td class="py-1 pr-2">landing_page mode</td>
-                                <td class="py-1">URL to scrape for PDF links (falls back to source URL)</td>
+                            <tr>
+                                <td>landing_page_url</td>
+                                <td>landing_page mode</td>
+                                <td>URL to scrape for PDF links (falls back to source URL)</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">api_url</td>
-                                <td class="py-1 pr-2">api mode</td>
-                                <td class="py-1">JSON API endpoint that returns publication data</td>
+                            <tr>
+                                <td>api_url</td>
+                                <td>api mode</td>
+                                <td>JSON API endpoint that returns publication data</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">pdf_json_path</td>
-                                <td class="py-1 pr-2">api mode</td>
-                                <td class="py-1">Dot-notation path to PDF URLs in API response (e.g. <code class="bg-blue-100 px-1 rounded">rows[].outlookReport</code>)</td>
+                            <tr>
+                                <td>pdf_json_path</td>
+                                <td>api mode</td>
+                                <td>Dot-notation path to PDF URLs in API response (e.g. <code class="cd-code">rows[].outlookReport</code>)</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">date_json_path</td>
-                                <td class="py-1 pr-2">api mode (optional)</td>
-                                <td class="py-1">Dot-notation path to release dates (e.g. <code class="bg-blue-100 px-1 rounded">rows[].releaseDate</code>). Used for lookback filtering.</td>
+                            <tr>
+                                <td>date_json_path</td>
+                                <td>api mode (optional)</td>
+                                <td>Dot-notation path to release dates (e.g. <code class="cd-code">rows[].releaseDate</code>). Used for lookback filtering.</td>
                             </tr>
                         </tbody>
                     </table>
 
-                    <h4 class="font-semibold text-blue-800 mt-3 mb-1">Optional Fields</h4>
-                    <table class="w-full text-left text-xs border-collapse mb-3">
+                    <h4>Optional fields</h4>
+                    <table>
                         <thead>
-                            <tr class="border-b border-blue-200">
-                                <th class="py-1 pr-2 text-blue-900">Field</th>
-                                <th class="py-1 pr-2 text-blue-900">Default</th>
-                                <th class="py-1 text-blue-900">Description</th>
+                            <tr>
+                                <th>Field</th>
+                                <th>Default</th>
+                                <th>Description</th>
                             </tr>
                         </thead>
-                        <tbody class="text-gray-700">
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">lookback_months</td>
-                                <td class="py-1 pr-2">2</td>
-                                <td class="py-1">How many past months to check for reports</td>
+                        <tbody>
+                            <tr>
+                                <td>lookback_months</td>
+                                <td>2</td>
+                                <td>How many past months to check for reports</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">max_angles</td>
-                                <td class="py-1 pr-2">5</td>
-                                <td class="py-1">Maximum story angles Claude should return</td>
+                            <tr>
+                                <td>max_angles</td>
+                                <td>5</td>
+                                <td>Maximum story angles Claude should return</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">claude_model</td>
-                                <td class="py-1 pr-2 text-xs">app default (claude-opus-5)</td>
-                                <td class="py-1">Anthropic model to use for analysis</td>
+                            <tr>
+                                <td>claude_model</td>
+                                <td>app default (claude-opus-5)</td>
+                                <td>Anthropic model to use for analysis</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">previous_report_data</td>
-                                <td class="py-1 pr-2">null</td>
-                                <td class="py-1">Auto-populated after each run for month-over-month context</td>
+                            <tr>
+                                <td>previous_report_data</td>
+                                <td>null</td>
+                                <td>Auto-populated after each run for month-over-month context</td>
                             </tr>
-                            <tr class="border-b border-blue-100">
-                                <td class="py-1 pr-2 font-mono">analyzed_report_urls</td>
-                                <td class="py-1 pr-2">[]</td>
-                                <td class="py-1">Auto-populated; reports already analysed are skipped. Remove a URL to re-analyse it</td>
+                            <tr>
+                                <td>analyzed_report_urls</td>
+                                <td>[]</td>
+                                <td>Auto-populated; reports already analysed are skipped. Remove a URL to re-analyse it</td>
                             </tr>
                         </tbody>
                     </table>
 
-                    <h4 class="font-semibold text-blue-800 mt-3 mb-1">Example Configuration</h4>
-                    <pre class="bg-white border border-blue-200 rounded p-2 text-xs font-mono overflow-x-auto whitespace-pre">{
+                    <h4>Example configuration</h4>
+                    <pre class="cd-pre" style="white-space:pre">{
   "discovery_mode": "url_pattern",
   "url_pattern": "https://www.usda.gov/oce/commodity/wasde/wasde{MMYY}.pdf",
   "document_type": "pdf",
@@ -245,35 +245,25 @@
 }</pre>
                 </div>
 
-                {{ form.config_json(class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-sm", rows="12") }}
-                {% if form.config_json.errors %}
-                    {% for error in form.config_json.errors %}
-                    <p class="text-red-500 text-sm mt-1">{{ error }}</p>
-                    {% endfor %}
-                {% endif %}
-                <div class="flex items-center justify-between mt-1">
-                    <p class="text-gray-500 text-sm">For Data sources: JSON configuration for the scraper (report URL pattern, analysis prompt, etc.)</p>
-                    <button type="button" id="config-test-btn"
-                            class="ml-3 shrink-0 px-3 py-1 text-sm border border-gray-400 rounded text-gray-700 hover:bg-gray-100">
-                        Test discovery
-                    </button>
+                {{ form.config_json(class="cd-textarea is-code", rows="12") }}
+                {% for error in form.config_json.errors %}<p class="cd-error">{{ error }}</p>{% endfor %}
+                <div class="cd-row" style="flex-wrap:nowrap; align-items:flex-start; margin-top:6px">
+                    <p class="cd-help" style="margin:0; flex:1">For data sources: the scraper's JSON configuration (report URL pattern, analysis prompt and so on).</p>
+                    <button type="button" id="config-test-btn" class="cd-btn cd-btn--sm">Test discovery</button>
                 </div>
-                <div id="config-test-result" class="hidden mt-2 text-sm rounded-lg border p-3"></div>
+                <div id="config-test-result" class="hidden cd-notice ns-result"></div>
             </div>
 
-            <div class="mb-6">
-                <label class="flex items-center">
-                    {{ form.is_active(class="mr-2") }}
-                    <span class="text-gray-700 font-bold">{{ form.is_active.label.text }}</span>
+            <div class="cd-field">
+                <label class="cd-checkline">
+                    {{ form.is_active() }}
+                    <span style="font-weight:500">{{ form.is_active.label.text }}</span>
                 </label>
             </div>
 
-            <div class="flex space-x-2">
-                {{ form.submit(class="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 cursor-pointer") }}
-                <a href="{{ url_for('admin.news_sources', pub_id=publication.id) }}"
-                   class="px-6 py-2 bg-gray-300 text-gray-700 rounded hover:bg-gray-400">
-                    Cancel
-                </a>
+            <div class="cd-form-actions">
+                <a href="{{ url_for('admin.news_sources', pub_id=publication.id) }}" class="cd-btn cd-btn--quiet">Cancel</a>
+                {{ form.submit(class="cd-btn cd-btn--solid", value="Save source") }}
             </div>
         </form>
     </div>
@@ -328,11 +318,9 @@
 
     function bubble(role, text) {
         const wrap = document.createElement('div');
-        wrap.className = role === 'user'
-            ? 'bg-white border border-purple-200 rounded-lg p-3 text-sm text-gray-800'
-            : 'bg-purple-100 border border-purple-300 rounded-lg p-3 text-sm text-gray-900';
+        wrap.className = role === 'user' ? 'ns-bubble' : 'ns-bubble ns-bubble--assistant';
         const who = document.createElement('div');
-        who.className = 'text-xs font-semibold mb-1 ' + (role === 'user' ? 'text-gray-500' : 'text-purple-800');
+        who.className = 'ns-who';
         who.textContent = role === 'user' ? 'You' : 'Assistant';
         const body = document.createElement('div');
         body.className = 'whitespace-pre-wrap';
@@ -347,12 +335,10 @@
     function renderActions(container, actions) {
         if (!actions || !actions.length) return;
         const details = document.createElement('details');
-        details.className = 'mt-2 text-xs text-purple-800';
+        details.className = 'ns-sub';
         const summary = document.createElement('summary');
-        summary.className = 'cursor-pointer';
         summary.textContent = 'Looked at ' + actions.length + ' source' + (actions.length === 1 ? '' : 's');
         const list = document.createElement('ul');
-        list.className = 'mt-1 ml-4 list-disc break-all';
         actions.forEach(function (a) {
             const li = document.createElement('li');
             li.textContent = a;
@@ -367,19 +353,21 @@
         const pretty = JSON.stringify(config, null, 2);
 
         const pre = document.createElement('pre');
-        pre.className = 'mt-2 bg-white border border-purple-300 rounded p-2 text-xs font-mono overflow-x-auto whitespace-pre';
+        pre.className = 'cd-pre';
+        pre.style.cssText = 'margin-top:8px; background:var(--surface); white-space:pre';
         pre.textContent = pretty;
         container.appendChild(pre);
 
         const apply = document.createElement('button');
         apply.type = 'button';
-        apply.className = 'mt-2 px-3 py-1 bg-purple-600 text-white rounded text-sm hover:bg-purple-700';
+        apply.className = 'cd-btn cd-btn--sm cd-btn--solid';
+        apply.style.marginTop = '8px';
         apply.textContent = configEl.value.trim() ? 'Replace config with this' : 'Apply to config field';
         apply.addEventListener('click', function () {
             configEl.value = pretty;
             apply.textContent = 'Applied ✓';
             apply.disabled = true;
-            apply.className = 'mt-2 px-3 py-1 bg-green-600 text-white rounded text-sm';
+            apply.className = 'cd-btn cd-btn--sm cd-btn--soft';
             configEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
         container.appendChild(apply);
@@ -449,8 +437,7 @@
     testBtn.addEventListener('click', function () {
         testBtn.disabled = true;
         testBtn.textContent = 'Testing…';
-        testResult.classList.remove('hidden');
-        testResult.className = 'mt-2 text-sm rounded-lg border border-gray-300 bg-gray-50 p-3';
+        testResult.className = 'cd-notice ns-result is-working';
         testResult.textContent = 'Running discovery against the live source…';
 
         postJson(TEST_URL, {
@@ -461,17 +448,15 @@
         .then(function (res) {
             const data = res.data;
             if (!res.ok && data.error && !('urls' in data)) {
-                testResult.className = 'mt-2 text-sm rounded-lg border border-red-300 bg-red-50 p-3';
+                testResult.className = 'cd-notice ns-result is-error';
                 testResult.textContent = data.error;
                 return;
             }
             testResult.textContent = '';
-            testResult.className = data.ok
-                ? 'mt-2 text-sm rounded-lg border border-green-300 bg-green-50 p-3'
-                : 'mt-2 text-sm rounded-lg border border-red-300 bg-red-50 p-3';
+            testResult.className = 'cd-notice ns-result ' + (data.ok ? 'is-done' : 'is-error');
 
             const heading = document.createElement('p');
-            heading.className = 'font-semibold ' + (data.ok ? 'text-green-800' : 'text-red-800');
+            heading.style.cssText = 'margin:0; font-weight:600';
             heading.textContent = data.ok
                 ? 'Found ' + data.urls.length + ' report' + (data.urls.length === 1 ? '' : 's')
                   + (data.mode ? ' via ' + data.mode + ' mode' : '')
@@ -480,7 +465,7 @@
 
             if (data.urls && data.urls.length) {
                 const list = document.createElement('ul');
-                list.className = 'mt-1 ml-4 list-disc text-xs break-all text-gray-800';
+                list.style.color = 'var(--ink)';
                 data.urls.forEach(function (u) {
                     const li = document.createElement('li');
                     li.textContent = u.url + (u.date ? '  (' + u.date + ')' : '');
@@ -491,13 +476,13 @@
 
             if (data.log && data.log.length) {
                 const details = document.createElement('details');
-                details.className = 'mt-2 text-xs text-gray-700';
+                details.className = 'ns-sub';
                 details.open = !data.ok;
                 const summary = document.createElement('summary');
-                summary.className = 'cursor-pointer';
                 summary.textContent = 'Scraper log (' + data.log.length + ' lines)';
                 const pre = document.createElement('pre');
-                pre.className = 'mt-1 bg-white border border-gray-200 rounded p-2 overflow-x-auto whitespace-pre-wrap';
+                pre.className = 'cd-pre';
+                pre.style.cssText = 'margin-top:4px; background:var(--surface)';
                 pre.textContent = data.log.join('\n');
                 details.appendChild(summary);
                 details.appendChild(pre);
@@ -505,12 +490,14 @@
             }
 
             const note = document.createElement('p');
-            note.className = 'mt-2 text-xs text-gray-500';
+            note.className = 'cd-help';
+            note.style.color = 'inherit';
+            note.style.opacity = '.75';
             note.textContent = 'Discovery only — no PDFs were downloaded, no analysis ran, nothing was saved.';
             testResult.appendChild(note);
         })
         .catch(function (err) {
-            testResult.className = 'mt-2 text-sm rounded-lg border border-red-300 bg-red-50 p-3';
+            testResult.className = 'cd-notice ns-result is-error';
             testResult.textContent = 'Test failed: ' + err;
         })
         .finally(function () {

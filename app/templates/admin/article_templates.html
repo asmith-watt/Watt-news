@@ -1,60 +1,62 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="mb-6">
-    <a href="{{ url_for('admin.publications') }}" class="text-blue-600 hover:underline">&larr; Back to Publications</a>
-</div>
-
-<div class="mb-6 flex justify-between items-center">
-    <div>
-        <h1 class="text-3xl font-bold text-gray-800">Article formats for {{ publication.name }}</h1>
-        <p class="text-gray-500 text-sm mt-1">Editors pick a format when they write an article, or leave it on Auto and the writer picks the best fit from "Use when". House style lives on the publication; voice lives on author profiles.</p>
-    </div>
-    <a href="{{ url_for('admin.new_article_template', pub_id=publication.id) }}"
-       class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex-shrink-0 ml-4">
-        New format
+<div class="cd">
+    <a href="{{ url_for('admin.publications') }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Publications
     </a>
-</div>
 
-<div class="bg-white shadow-md rounded-lg overflow-hidden">
-    {% if templates %}
-    <div class="divide-y divide-gray-200">
-        {% for t in templates %}
-        <div class="px-6 py-4 hover:bg-gray-50">
-            <div class="flex justify-between items-start">
-                <div class="flex-1 min-w-0 mr-4">
-                    <div class="flex items-center space-x-2 mb-1">
-                        <h3 class="text-lg font-medium text-gray-900">{{ t.name }}</h3>
-                        {% if t.is_default %}<span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 rounded-full">Default</span>{% endif %}
-                        <span class="px-2 py-0.5 text-xs rounded-full {% if t.is_active %}bg-green-100 text-green-800{% else %}bg-red-100 text-red-800{% endif %}">
-                            {% if t.is_active %}Active{% else %}Inactive{% endif %}
-                        </span>
-                    </div>
-                    <p class="text-sm text-gray-600">{{ t.use_when or '' }}</p>
-                    <p class="text-xs text-gray-400 mt-2">
-                        {{ t.length_label() or 'Any length' }}
-                        &middot; {% if t.subheads %}Subheads{% else %}No subheads{% endif %}
-                        &middot; Attribution: "{{ t.attribution }}"
-                        {% if t.examples %}&middot; Has examples{% endif %}
-                    </p>
-                </div>
-                <div class="flex items-center space-x-2 flex-shrink-0">
-                    <a href="{{ url_for('admin.edit_article_template', pub_id=publication.id, id=t.id) }}"
-                       class="px-3 py-1 text-sm text-blue-600 hover:underline">Edit</a>
-                    <form method="POST" action="{{ url_for('admin.delete_article_template', pub_id=publication.id, id=t.id) }}"
-                          class="inline" onsubmit="return confirm('Delete this article format?');">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="px-3 py-1 text-sm text-red-600 hover:underline">Delete</button>
-                    </form>
-                </div>
-            </div>
+    <header class="cd-head">
+        <div style="max-width:72ch">
+            <h1 class="cd-title">Article formats</h1>
+            <div class="cd-sub"><span><b style="color:var(--ink);font-weight:600">{{ publication.name }}</b></span></div>
+            <p class="cd-help" style="font-size:13px">Editors pick a format when they write an article, or leave it on Auto and the writer picks the best fit from "Use when". House style lives on the publication; voice lives on author profiles.</p>
         </div>
-        {% endfor %}
+        <a href="{{ url_for('admin.new_article_template', pub_id=publication.id) }}" class="cd-btn cd-btn--solid">New format</a>
+    </header>
+
+    <div class="cd-panel cd-panel--solo">
+        {% if templates %}
+        <table class="cd-table cd-table--fit">
+            <tbody>
+                {% for t in templates %}
+                <tr>
+                    <td>
+                        <div class="cd-row" style="margin-bottom:4px">
+                            <span class="cd-strong" style="font-size:15px">{{ t.name }}</span>
+                            {% if t.is_default %}<span class="cd-badge cd-badge--info">Default</span>{% endif %}
+                            <span class="cd-badge {% if t.is_active %}cd-badge--ok{% else %}cd-badge--bad{% endif %}">
+                                {% if t.is_active %}Active{% else %}Inactive{% endif %}
+                            </span>
+                        </div>
+                        {% if t.use_when %}<p style="margin:0; color:var(--ink-soft); font-size:13.5px">{{ t.use_when }}</p>{% endif %}
+                        <p class="cd-help">
+                            {{ t.length_label() or 'Any length' }},
+                            {% if t.subheads %}subheads{% else %}no subheads{% endif %},
+                            attribution "{{ t.attribution }}"{% if t.examples %}, has examples{% endif %}
+                        </p>
+                    </td>
+                    <td style="width:1%">
+                        <div class="cd-row-actions">
+                            <a href="{{ url_for('admin.edit_article_template', pub_id=publication.id, id=t.id) }}" class="cd-link">Edit</a>
+                            <form method="POST" action="{{ url_for('admin.delete_article_template', pub_id=publication.id, id=t.id) }}"
+                                  onsubmit="return confirm('Delete this article format?');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="cd-link cd-link--danger">Delete</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="cd-empty">
+            <h2>No article formats yet</h2>
+            <p>Without them the writer uses its general news structure.</p>
+        </div>
+        {% endif %}
     </div>
-    {% else %}
-    <div class="px-6 py-12 text-center text-gray-500">
-        No article formats yet. Without them the writer uses its general news structure.
-    </div>
-    {% endif %}
 </div>
 {% endblock %}

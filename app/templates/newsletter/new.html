@@ -1,57 +1,54 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="max-w-lg mx-auto">
-    <div class="mb-4">
-        <a href="{{ url_for('newsletter.index', publication_id=current_publication.id) }}" class="text-blue-600 hover:underline">&larr; Back to Newsletters</a>
-    </div>
+<div class="cd cd-narrow">
+    <a href="{{ url_for('newsletter.index', publication_id=current_publication.id) }}" class="cd-back">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Newsletters
+    </a>
 
-    <div class="bg-white shadow-md rounded-lg p-8">
-        <h1 class="text-2xl font-bold mb-6">New Newsletter</h1>
-        <p class="text-gray-600 mb-6">Publication: <strong>{{ current_publication.name }}</strong></p>
+    <header class="cd-head">
+        <div>
+            <h1 class="cd-title">New newsletter</h1>
+            <div class="cd-sub"><span>For <b style="color:var(--ink-soft); font-weight:600">{{ current_publication.name }}</b></span></div>
+        </div>
+    </header>
 
+    <div class="cd-card cd-form-card">
         {% if templates %}
         <form method="POST" action="{{ url_for('newsletter.new', publication_id=current_publication.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-            <div class="mb-4">
-                <label for="name" class="block text-gray-700 font-bold mb-2">Newsletter Name</label>
-                <input type="text" id="name" name="name" required placeholder="e.g. Week of March 3"
-                       class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500">
+            <div class="cd-field">
+                <label for="name" class="cd-label">Name</label>
+                <input type="text" id="name" name="name" required placeholder="For example: Week of March 3" class="cd-input">
             </div>
 
-            <div class="mb-4">
-                <label for="issue_date" class="block text-gray-700 font-bold mb-2">Issue Date</label>
-                <input type="date" id="issue_date" name="issue_date"
-                       class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500">
-                <p class="text-gray-500 text-sm mt-1">Date used to fetch the correct Sponsy ad slots. Defaults to today if left blank.</p>
+            <div class="cd-field">
+                <label for="issue_date" class="cd-label">Issue date</label>
+                <input type="date" id="issue_date" name="issue_date" class="cd-input">
+                <p class="cd-help">Used to fetch the right Sponsy ad slots. Leave blank for today.</p>
             </div>
 
-            <div class="mb-6">
-                <label for="template_id" class="block text-gray-700 font-bold mb-2">Template</label>
-                <select id="template_id" name="template_id" required
-                        class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500">
-                    <option value="">-- Select Template --</option>
+            <div class="cd-field">
+                <label for="template_id" class="cd-label">Template</label>
+                <select id="template_id" name="template_id" required class="cd-input">
+                    <option value="">Choose a template</option>
                     {% for t in templates %}
                     <option value="{{ t.id }}">{{ t.name }}</option>
                     {% endfor %}
                 </select>
             </div>
 
-            <div class="flex space-x-2">
-                <button type="submit" class="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">
-                    Create Newsletter
-                </button>
-                <a href="{{ url_for('newsletter.index', publication_id=current_publication.id) }}"
-                   class="px-6 py-2 bg-gray-300 text-gray-700 rounded hover:bg-gray-400">
-                    Cancel
-                </a>
+            <div class="cd-form-actions">
+                <a href="{{ url_for('newsletter.index', publication_id=current_publication.id) }}" class="cd-btn cd-btn--quiet">Cancel</a>
+                <button type="submit" class="cd-btn cd-btn--solid">Create newsletter</button>
             </div>
         </form>
         {% else %}
-        <div class="text-center text-gray-500 py-6">
-            <p>No newsletter templates available for this publication.</p>
-            <p class="text-sm mt-2">Ask an admin to create a template first.</p>
+        <div class="cd-empty" style="padding:24px 8px">
+            <h2>No newsletter templates yet</h2>
+            <p>This publication needs a newsletter template first. Ask an admin to add one.</p>
         </div>
         {% endif %}
     </div>

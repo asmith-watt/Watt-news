@@ -7,44 +7,53 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Preview: {{ newsletter.name }}</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/desk.css') }}">
+    <style>
+        .pv-bar { position: sticky; top: 0; z-index: 10; background: var(--mast); color: #E6ECE8; }
+        .pv-bar-in { max-width: 1100px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+        .pv-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .pv-title b { font-weight: 600; font-size: 15px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pv-bar .cd-btn { background: transparent; color: #fff; border-color: rgba(255,255,255,.28); }
+        .pv-bar .cd-btn:hover { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.6); }
+        .pv-bar .cd-btn--solid { background: #fff; color: var(--mast); border-color: #fff; }
+        .pv-bar .cd-btn--solid:hover { background: var(--accent-wash); border-color: var(--accent-wash); color: var(--mast); }
+        .pv-bar .cd-btn.is-done { background: var(--accent); border-color: var(--accent); color: #fff; }
+        .pv-bar :focus-visible { outline: 2px solid #8FC7A8; outline-offset: 2px; }
+        .pv-sheet { max-width: 48rem; margin: 24px auto; background: #fff; border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 8px 28px rgba(23, 34, 29, .08); overflow: hidden; }
+    </style>
 </head>
-<body class="bg-gray-100">
+<body class="app-body">
+    {% set can_ghost = newsletter.publication.ghost_url and newsletter.publication.ghost_admin_api_key %}
     <!-- Sticky top bar -->
-    <div class="sticky top-0 z-10 bg-white shadow-md px-4 py-2 flex justify-between items-center">
-        <div class="flex items-center space-x-3">
-            <span class="font-semibold text-gray-800">{{ newsletter.name }}</span>
-            <span class="px-2 py-1 text-xs rounded-full
-                {% if newsletter.status == 'draft' %}bg-yellow-100 text-yellow-800{% else %}bg-green-100 text-green-800{% endif %}">
-                {{ newsletter.status }}
-            </span>
-        </div>
-        <div class="flex items-center space-x-2">
-            <button onclick="copyHtml()" id="copy-btn"
-                    class="px-4 py-1.5 bg-blue-600 text-white text-sm rounded hover:bg-blue-700">
-                Copy HTML
-            </button>
-            {% if newsletter.publication.ghost_url and newsletter.publication.ghost_admin_api_key %}
-                {% if not newsletter.pushed_to_ghost %}
-                <button onclick="pushToGhost()" id="ghost-btn"
-                        class="px-4 py-1.5 bg-orange-600 text-white text-sm rounded hover:bg-orange-700">
-                    Publish to Ghost
-                </button>
-                {% else %}
-                <a href="{{ newsletter.ghost_post_url }}" target="_blank"
-                   class="px-4 py-1.5 bg-orange-100 text-orange-700 text-sm rounded hover:bg-orange-200">
-                    Published to Ghost &#10003;
+    <div class="cd pv-bar">
+        <div class="pv-bar-in">
+            <div class="pv-title">
+                <a href="{{ url_for('newsletter.edit', id=newsletter.id) }}" class="cd-btn cd-btn--sm" aria-label="Back to the editor">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+                    Editor
                 </a>
+                <b>{{ newsletter.name }}</b>
+                <span class="cd-badge {% if newsletter.status == 'draft' %}cd-badge--warn{% else %}cd-badge--ok{% endif %}">{{ newsletter.status|capitalize }}</span>
+            </div>
+            <div class="cd-row">
+                <button onclick="copyHtml()" id="copy-btn"
+                        class="cd-btn cd-btn--sm {% if not (can_ghost and not newsletter.pushed_to_ghost) %}cd-btn--solid{% endif %}">Copy HTML</button>
+                {% if can_ghost %}
+                    {% if not newsletter.pushed_to_ghost %}
+                    <button onclick="pushToGhost()" id="ghost-btn" class="cd-btn cd-btn--sm cd-btn--solid">Publish to Ghost</button>
+                    {% else %}
+                    <a href="{{ newsletter.ghost_post_url }}" target="_blank" class="cd-btn cd-btn--sm">On Ghost &#10003;</a>
+                    {% endif %}
                 {% endif %}
-            {% endif %}
-            <a href="{{ url_for('newsletter.edit', id=newsletter.id) }}"
-               class="px-4 py-1.5 bg-gray-500 text-white text-sm rounded hover:bg-gray-600">
-                Back to Editor
-            </a>
+            </div>
         </div>
     </div>
 
     <!-- Newsletter preview -->
-    <div class="max-w-3xl mx-auto my-6 bg-white shadow-lg">
+    <div class="pv-sheet">
         {{ rendered_html|safe }}
     </div>
 
@@ -55,11 +64,11 @@
             .then(html => {
                 navigator.clipboard.writeText(html).then(() => {
                     const btn = document.getElementById('copy-btn');
-                    btn.textContent = 'Copied!';
-                    btn.className = 'px-4 py-1.5 bg-green-600 text-white text-sm rounded';
+                    btn.textContent = 'Copied';
+                    btn.classList.add('is-done');
                     setTimeout(() => {
                         btn.textContent = 'Copy HTML';
-                        btn.className = 'px-4 py-1.5 bg-blue-600 text-white text-sm rounded hover:bg-blue-700';
+                        btn.classList.remove('is-done');
                     }, 2000);
                 });
             })
@@ -71,9 +80,8 @@
 
         const btn = document.getElementById('ghost-btn');
         const originalText = btn.textContent;
-        btn.textContent = 'Publishing...';
+        btn.textContent = 'Publishing…';
         btn.disabled = true;
-        btn.className = 'px-4 py-1.5 bg-gray-400 text-white text-sm rounded cursor-not-allowed';
 
         fetch('{{ url_for("newsletter.push_to_ghost", id=newsletter.id) }}', {
             method: 'POST',
@@ -88,14 +96,12 @@
                 alert('Error: ' + data.error);
                 btn.textContent = originalText;
                 btn.disabled = false;
-                btn.className = 'px-4 py-1.5 bg-orange-600 text-white text-sm rounded hover:bg-orange-700';
             }
         })
         .catch(err => {
             alert('Error: ' + err);
             btn.textContent = originalText;
             btn.disabled = false;
-            btn.className = 'px-4 py-1.5 bg-orange-600 text-white text-sm rounded hover:bg-orange-700';
         });
     }
     </script>
