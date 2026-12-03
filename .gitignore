@@ -60,3 +60,5 @@ htmlcov/
 
 # Migrations
 migrations/versions/*.pyc
+# Claude desktop app dev-server preview config (local only)
+.claude/launch.json
