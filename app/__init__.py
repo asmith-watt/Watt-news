@@ -72,6 +72,12 @@ def create_app(config_class=Config):
     app.register_blueprint(newsletter_bp)
     app.register_blueprint(inbound_bp)
 
+    @app.route('/favicon.ico')
+    def favicon():
+        # Browsers ask for /favicon.ico on pages that don't link one (and on
+        # non-HTML responses); serve the R2R icon from static.
+        return app.send_static_file('img/favicon.ico')
+
     for name in CSRF_EXEMPT_BLUEPRINTS:
         if name in app.blueprints:
             csrf.exempt(app.blueprints[name])
