@@ -58,6 +58,10 @@ def create_app(config_class=Config):
     from app.celery import make_celery
     make_celery(app)
 
+    # Email ERROR_REPORT_EMAILS about 500s and failed background tasks
+    from app.error_reports import init_error_reports
+    init_error_reports(app)
+
     from app.auth import bp as auth_bp
     from app.main import bp as main_bp
     from app.api import bp as api_bp

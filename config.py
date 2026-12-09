@@ -96,6 +96,8 @@ class Config:
     MAILGUN_API_KEY = os.environ.get('MAILGUN_API_KEY')
     MAILGUN_DOMAIN = os.environ.get('MAILGUN_DOMAIN')
     MAILGUN_FROM = os.environ.get('MAILGUN_FROM', 'WATT Automation <noreply@mg.example.com>')
+    # Comma-separated addresses emailed about unhandled errors (app/error_reports.py)
+    ERROR_REPORT_EMAILS = os.environ.get('ERROR_REPORT_EMAILS', '')
 
     # Press releases forwarded to the inbound mailbox (Mailgun store() route)
     # The inbound route can live in the client's own Mailgun account: its HTTP

@@ -452,7 +452,8 @@ def _run_research(self, publication_id, progress):
                     status='rejected',
                     extra_metadata=reject_metadata,
                 )
-                db.session.add(candidate)
+                with db.session.begin_nested():  # a bad row rolls back alone
+                    db.session.add(candidate)
                 stats['new_candidates'] += 1
                 continue
 
@@ -556,7 +557,8 @@ def _run_research(self, publication_id, progress):
                 status='new',
                 extra_metadata=enriched_metadata,
             )
-            db.session.add(candidate)
+            with db.session.begin_nested():  # a bad row rolls back alone
+                db.session.add(candidate)
             stats['new_candidates'] += 1
 
         except Exception as e:

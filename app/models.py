@@ -3,7 +3,16 @@ from datetime import datetime
 from enum import Enum
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
+from sqlalchemy.orm import validates
 from app import db, login_manager
+
+
+def _clip(model, key, value):
+    """Trim a string to its column's length so an over-long scraped value can't fail the insert."""
+    length = getattr(model.__table__.c[key].type, 'length', None)
+    if isinstance(value, str) and length and len(value) > length:
+        return value[:length - 1].rstrip() + '…'
+    return value
 
 
 class SourceType(Enum):
@@ -201,6 +210,10 @@ class ResearchLog(db.Model):
 
     publication = db.relationship('Publication', backref='research_logs')
     news_source = db.relationship('NewsSource', backref='research_logs')
+
+    @validates('url')
+    def _clip_url(self, key, value):
+        return _clip(ResearchLog, key, value)
 
     def __repr__(self):
         return f'<ResearchLog {self.level} {self.phase}: {self.message[:50]}>'
@@ -618,6 +631,10 @@ class CandidateArticle(db.Model):
 
     news_source = db.relationship('NewsSource', backref='candidate_articles')
     news_content = db.relationship('NewsContent', backref='candidate_article')
+
+    @validates('title', 'author', 'url')
+    def _clip_strings(self, key, value):
+        return _clip(CandidateArticle, key, value)
 
     def __repr__(self):
         return f'<CandidateArticle {self.title[:50] if self.title else self.url[:50]}>'
