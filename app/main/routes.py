@@ -1,6 +1,6 @@
 from flask import render_template, request, redirect, url_for, flash, jsonify, current_app
 from flask_login import login_required, current_user
-from datetime import datetime
+from datetime import datetime, timedelta
 import uuid
 from app import db
 from app.models import NewsContent, Publication, WorkflowRun, ContentVersion, VersionAudit, PatchedVersion, VersionRevision, CandidateArticle, WeeklyBriefing, AuthorProfile, NewsSource, ContentRecipe, StaticSource
@@ -1163,6 +1163,12 @@ CANDIDATE_SORT_COLUMNS = {
     'status': CandidateArticle.status,
 }
 CANDIDATE_SORT_DEFAULTS = {'score': 'desc', 'published': 'desc', 'discovered': 'desc'}
+# Age filter: days back from now, by published date (or date found when undated).
+# The New tab defaults to a week so an unreviewed backlog doesn't crowd out fresh
+# stories: scores are fixed at discovery, so old items keep their recency points.
+CANDIDATE_AGE_FILTERS = {'1': 'Last day', '3': 'Last 3 days', '7': 'Last 7 days',
+                         '14': 'Last 14 days', '30': 'Last 30 days', 'all': 'Any age'}
+CANDIDATE_AGE_DEFAULT_NEW = '7'
 
 
 @bp.route('/candidates')
@@ -1173,6 +1179,9 @@ def candidates():
     status = request.args.get('status', 'new')
     min_score = request.args.get('min_score', 0, type=float)
     coverage = request.args.get('coverage') or None
+    age = request.args.get('age') or (CANDIDATE_AGE_DEFAULT_NEW if status == 'new' else 'all')
+    if age not in CANDIDATE_AGE_FILTERS:
+        age = 'all'
     sort = request.args.get('sort', 'score')
     direction = request.args.get('direction', 'desc' if sort == 'score' else 'asc')
     if sort not in CANDIDATE_SORT_COLUMNS:
@@ -1206,6 +1215,11 @@ def candidates():
     if min_score > 0:
         query = query.filter(CandidateArticle.relevance_score >= min_score)
 
+    if age != 'all':
+        cutoff = datetime.utcnow() - timedelta(days=int(age))
+        query = query.filter(db.func.coalesce(
+            CandidateArticle.published_date, CandidateArticle.discovered_at) >= cutoff)
+
     from app.research.house_content import apply_coverage_filter, COVERAGE_FILTERS
     if coverage not in COVERAGE_FILTERS:
         coverage = None
@@ -1230,6 +1244,7 @@ def candidates():
     return render_template('main/candidates.html', title='Candidate Articles',
                            candidates=candidates_page, status=status, min_score=min_score,
                            coverage=coverage, coverage_filters=COVERAGE_FILTERS,
+                           age=age, age_filters=CANDIDATE_AGE_FILTERS,
                            sort=sort, direction=direction,
                            publications=publications, current_publication=current_publication,
                            author_profiles=author_profiles, article_templates=article_templates)
