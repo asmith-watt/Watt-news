@@ -117,6 +117,16 @@ def youtube_upload_date_token(recency_days: int) -> Optional[str]:
     return None
 
 
+def google_news_query(term: str, recency_days: Optional[int]) -> str:
+    """Add Google News' `when:` operator so a search returns only articles from
+    the last `recency_days`. Without it Google ranks by relevance across all
+    dates, and most results are older than the cutoff and get thrown away in
+    tasks.py, which stays the exact filter."""
+    if recency_days and recency_days > 0:
+        return f'{term} when:{int(recency_days)}d'
+    return term
+
+
 # Source types whose scrapers make one paid SerpAPI search per keyword.
 SERPAPI_SOURCE_TYPES = ('Keyword Search', 'YouTube Keywords')
 
@@ -597,13 +607,17 @@ class KeywordSearchScraper(BaseScraper):
             logger.error(f"KeywordSearchScraper: failed to import serpapi: {e}")
             return []
 
+        # Restrict to the recency window server-side, as YouTube does, so each
+        # paid search returns recent articles rather than mostly old ones.
+        recency_days = current_app.config.get('RESEARCH_RECENCY_DAYS', 30)
+
         items = []
         seen_urls = set()
         for term in unique_terms:
             try:
                 params = {
                     'engine': 'google_news',
-                    'q': term,
+                    'q': google_news_query(term, recency_days),
                     'gl': 'us',
                     'hl': 'en',
                     'api_key': api_key,
