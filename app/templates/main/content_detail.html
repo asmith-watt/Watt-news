@@ -72,6 +72,35 @@
         </div>
         {% endif %}
         <div id="imageStatus" class="cd-notice hidden" style="margin-top:10px" role="status"></div>
+
+        {% set pr_images = content.press_release_images %}
+        {% if pr_images %}
+        {% set pr_org = pr_images[0].submission.organization %}
+        <div class="cd-prphotos">
+            <h3 class="cd-prphotos-title">Photos from the press release</h3>
+            {% if pr_org %}<p class="cd-meta" style="margin:0 0 10px">Suggested credit: Photo courtesy of {{ pr_org }}</p>{% endif %}
+            <ul class="cd-prphotos-list">
+                {% for img in pr_images %}
+                {% set full_url = url_for('main.press_release_image', id=content.id, image_id=img.id) %}
+                <li>
+                    <a href="{{ full_url }}" target="_blank"><img src="{{ url_for('main.press_release_image', id=content.id, image_id=img.id, size='thumb') }}" alt="{{ img.filename or 'Press release photo' }}" loading="lazy"></a>
+                    <span class="cd-meta-sub">{{ img.filename or 'Photo' }} · {{ img.width }}×{{ img.height }}</span>
+                    <span class="cd-prphotos-actions">
+                        <a href="{{ full_url }}" download="{{ img.download_name }}" class="cd-btn cd-btn--sm cd-btn--quiet">Download</a>
+                        {% if content.image_url != full_url %}
+                        <form method="post" action="{{ url_for('main.feature_press_release_image', id=content.id, image_id=img.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="cd-btn cd-btn--sm">Use as featured image</button>
+                        </form>
+                        {% else %}
+                        <span class="cd-meta-sub">Featured</span>
+                        {% endif %}
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
     </section>
 
     {% if content.versions|length > 0 %}

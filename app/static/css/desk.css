@@ -350,6 +350,13 @@ body.app-body { background: var(--canvas); font-family: var(--font-ui); color: v
 .cd-figure { margin: 0; }
 .cd-figure img { display: block; width: 100%; max-height: 460px; object-fit: cover; border-radius: var(--radius-lg); border: 1px solid var(--line); }
 .cd-figure-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.cd-prphotos { margin-top: 18px; }
+.cd-prphotos-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.cd-prphotos-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.cd-prphotos-list img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-lg); border: 1px solid var(--line); }
+.cd-prphotos-list .cd-meta-sub { overflow-wrap: anywhere; }
+.cd-prphotos-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.cd-prphotos-actions form { margin: 0; }
 .cd-noimage { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); color: var(--muted); background: rgba(255,255,255,.5); }
 
 .cd-vtabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; margin: 10px 12px; width: fit-content; max-width: calc(100% - 24px); background: var(--wash); border: 1px solid var(--line); border-radius: 10px; }

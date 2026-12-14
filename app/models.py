@@ -815,3 +815,37 @@ class PressReleaseSubmission(db.Model):
 
     def __repr__(self):
         return f'<PressReleaseSubmission {self.id} ({self.status})>'
+
+
+class PressReleaseImage(db.Model):
+    """A photo attached to a forwarded press release, resized to JPEG.
+
+    Kept in the database because Mailgun drops stored emails after ~3 days
+    and the app has no file storage. Linked to the drafted article once it
+    exists; served by main.press_release_image.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    submission_id = db.Column(db.Integer, db.ForeignKey('press_release_submission.id', ondelete='CASCADE'),
+                              nullable=False, index=True)
+    content_id = db.Column(db.Integer, db.ForeignKey('news_content.id', ondelete='SET NULL'),
+                           nullable=True, index=True)
+    position = db.Column(db.Integer, default=0)  # order in the email
+    filename = db.Column(db.String(256))  # original attachment name
+    width = db.Column(db.Integer)
+    height = db.Column(db.Integer)
+    data = db.Column(db.LargeBinary, nullable=False)  # JPEG, longest side <= 2000px
+    thumbnail = db.Column(db.LargeBinary, nullable=False)  # JPEG, longest side <= 600px
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    submission = db.relationship('PressReleaseSubmission', backref=db.backref(
+        'images', order_by='PressReleaseImage.position', cascade='all, delete-orphan', passive_deletes=True))
+    content = db.relationship('NewsContent', backref=db.backref(
+        'press_release_images', order_by='PressReleaseImage.position', passive_deletes=True))
+
+    @property
+    def download_name(self):
+        stem = (self.filename or f'photo-{self.id}').rsplit('.', 1)[0]
+        return f'{stem}.jpg'
+
+    def __repr__(self):
+        return f'<PressReleaseImage {self.id} {self.filename!r}>'

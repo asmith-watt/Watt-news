@@ -144,6 +144,42 @@ def view_content(id):
     return render_template('main/content_detail.html', title=content.title, content=content)
 
 
+@bp.route('/content/<int:id>/images/<int:image_id>')
+@login_required
+def press_release_image(id, image_id):
+    """A photo from the press release this article was drafted from."""
+    from io import BytesIO
+    from flask import abort, send_file
+    from app.models import PressReleaseImage
+    content = NewsContent.query.get_or_404(id)
+    if not current_user.has_role('admin') and not current_user.has_publication_access(content.publication_id):
+        abort(403)
+    image = PressReleaseImage.query.filter_by(id=image_id, content_id=content.id).first_or_404()
+    thumb = request.args.get('size') == 'thumb'
+    response = send_file(BytesIO(image.thumbnail if thumb else image.data), mimetype='image/jpeg',
+                         download_name=image.download_name, max_age=86400)
+    response.cache_control.private = True
+    response.cache_control.public = False
+    return response
+
+
+@bp.route('/content/<int:id>/images/<int:image_id>/feature', methods=['POST'])
+@login_required
+def feature_press_release_image(id, image_id):
+    """Make a press-release photo the article's featured image."""
+    from app.models import PressReleaseImage
+    content = NewsContent.query.get_or_404(id)
+    if not current_user.has_role('admin') and not current_user.has_publication_access(content.publication_id):
+        flash('Access denied', 'error')
+        return redirect(url_for('main.dashboard'))
+    image = PressReleaseImage.query.filter_by(id=image_id, content_id=content.id).first_or_404()
+    content.image_url = url_for('main.press_release_image', id=content.id, image_id=image.id)
+    content.image_thumbnail = url_for('main.press_release_image', id=content.id, image_id=image.id, size='thumb')
+    db.session.commit()
+    flash('Featured image updated', 'success')
+    return redirect(url_for('main.view_content', id=content.id) + '#imageSection')
+
+
 @bp.route('/content/<int:id>/push', methods=['POST'])
 @login_required
 def push_to_cms(id):

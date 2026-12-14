@@ -10,6 +10,7 @@ Flow (run by the process_press_release Celery task):
 """
 import email
 import email.policy
+import hashlib
 import io
 import json
 import logging
@@ -31,7 +32,7 @@ from flask import current_app, url_for
 from sqlalchemy import func
 
 from app import db
-from app.models import (AuthorProfile, PressReleaseSubmission, StaticSource,
+from app.models import (AuthorProfile, PressReleaseImage, PressReleaseSubmission, StaticSource,
                         User, WorkflowRun)
 from app.notifications import send_email
 
@@ -42,6 +43,10 @@ _PDF_TEXT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'res
 MAX_ATTACHMENT_CHARS = 60_000
 MAX_BODY_CHARS = 30_000
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+MAX_IMAGES = 6  # photos kept per release
+MIN_IMAGE_SIDE = 400  # px; smaller images are logos and signature icons
+IMAGE_MAX_SIDE = 2000
+THUMB_MAX_SIDE = 600
 
 
 class PressReleaseError(Exception):
@@ -168,20 +173,22 @@ def _attachment_text(part, name, content_type):
 def parse_email(raw):
     """Pull the pieces we need out of a raw MIME message.
 
-    Returns dict(from_email, subject, headers, body, attachments) where
-    attachments is a list of dict(name, content_type, text, note). An attached
-    email (Outlook "forward as attachment") contributes its body as an
-    attachment and its own attachments alongside.
+    Returns dict(from_email, subject, headers, body, attachments, images) where
+    attachments is a list of dict(name, content_type, text, note) and images a
+    list of dict(name, data) with the raw bytes of every image part. An
+    attached email (Outlook "forward as attachment") contributes its body as
+    an attachment and its own attachments and images alongside.
     """
     msg = email.message_from_bytes(raw, policy=email.policy.default)
-    attachments = []
-    _collect_attachments(msg, attachments)
+    attachments, images = [], []
+    _collect_attachments(msg, attachments, images)
     return {
         'from_email': parseaddr(str(msg.get('From', '')))[1].strip().lower(),
         'subject': str(msg.get('Subject', '') or ''),
         'headers': msg,
         'body': _body_text(msg)[:MAX_BODY_CHARS],
         'attachments': attachments,
+        'images': images,
     }
 
 
@@ -196,7 +203,7 @@ def _leaf_parts(msg):
             yield part
 
 
-def _collect_attachments(msg, out, depth=0):
+def _collect_attachments(msg, out, images, depth=0):
     if not msg.is_multipart():
         return out
     body = msg.get_body(preferencelist=('plain', 'html'))
@@ -213,11 +220,17 @@ def _collect_attachments(msg, out, depth=0):
                     'text': _body_text(inner)[:MAX_ATTACHMENT_CHARS],
                     'note': None,
                 })
-                _collect_attachments(inner, out, depth + 1)
+                _collect_attachments(inner, out, images, depth + 1)
             continue
         name = part.get_filename() or ''
-        # Unnamed text parts are alternative bodies, inline images are logos
-        if not name or part.get_content_maintype() == 'image':
+        if part.get_content_maintype() == 'image':
+            # Photos and logos alike; save_images keeps only the big ones
+            data = part.get_payload(decode=True) or b''
+            if 0 < len(data) <= MAX_ATTACHMENT_BYTES:
+                images.append({'name': name, 'data': data})
+            continue
+        # Unnamed text parts are alternative bodies
+        if not name:
             continue
         try:
             text, note = _attachment_text(part, name, content_type)
@@ -254,6 +267,88 @@ def dkim_passed(msg):
             if from_domain == d or from_domain.endswith('.' + d):
                 return True
     return False
+
+
+# --- Photos -------------------------------------------------------------------
+
+def _to_jpeg(img, max_side):
+    copy = img.copy()
+    copy.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    copy.save(out, 'JPEG', quality=85, optimize=True, progressive=True)
+    return out.getvalue()
+
+
+def prepare_image(data):
+    """(jpeg, thumbnail_jpeg, width, height) for a photo, or None for
+    something too small to be one (logos, icons) or unreadable."""
+    from PIL import Image, ImageOps
+    try:
+        img = Image.open(io.BytesIO(data))
+        img = ImageOps.exif_transpose(img)
+        if min(img.size) < MIN_IMAGE_SIDE:
+            return None
+        if img.mode in ('RGBA', 'LA', 'P'):
+            img = img.convert('RGBA')
+            background = Image.new('RGB', img.size, 'white')
+            background.paste(img, mask=img.getchannel('A'))
+            img = background
+        elif img.mode != 'RGB':
+            img = img.convert('RGB')
+        full = _to_jpeg(img, IMAGE_MAX_SIDE)
+        width, height = Image.open(io.BytesIO(full)).size
+        return full, _to_jpeg(img, THUMB_MAX_SIDE), width, height
+    except Exception as e:  # corrupt files, decompression bombs, odd formats
+        logger.info(f'Press release: skipping unreadable image: {e}')
+        return None
+
+
+def save_images(submission, images):
+    """Store the release's photos, in the order they appear in the email."""
+    seen = set()
+    position = 0
+    for item in images:
+        if position >= MAX_IMAGES:
+            break
+        digest = hashlib.sha256(item['data']).digest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        prepared = prepare_image(item['data'])
+        if prepared is None:
+            continue
+        full, thumb, width, height = prepared
+        db.session.add(PressReleaseImage(
+            submission_id=submission.id, position=position, filename=(item['name'] or None) and item['name'][:256],
+            width=width, height=height, data=full, thumbnail=thumb))
+        position += 1
+    db.session.commit()
+    return position
+
+
+def _image_path(content_id, image_id, thumb=False):
+    args = {'id': content_id, 'image_id': image_id}
+    if thumb:
+        args['size'] = 'thumb'
+    from flask import has_request_context
+    if has_request_context():
+        return url_for('main.press_release_image', **args)
+    with current_app.test_request_context():
+        return url_for('main.press_release_image', **args)
+
+
+def attach_images(submission, content):
+    """Link the release's photos to its article; the first becomes the
+    featured image unless the article already has one."""
+    images = list(submission.images)
+    if not images or content is None:
+        return
+    for image in images:
+        image.content_id = content.id
+    if not content.image_url:
+        content.image_url = _image_path(content.id, images[0].id)
+        content.image_thumbnail = _image_path(content.id, images[0].id, thumb=True)
+    db.session.commit()
 
 
 # --- Sender and publication -------------------------------------------------
@@ -510,6 +605,13 @@ def process_submission(submission, base_url):
         submission.attachments[used - 1] = {**submission.attachments[used - 1], 'used': True}
     db.session.commit()
 
+    if not submission.images:  # a retried task may have saved them already
+        try:
+            save_images(submission, parsed['images'])
+        except Exception as e:  # photos are a bonus; still write the draft
+            db.session.rollback()
+            logger.error(f'Press release {submission.id}: saving photos failed: {e}', exc_info=True)
+
     trigger_draft(submission, base_url)
     notify_editor(submission, 'generating')
 
@@ -583,6 +685,11 @@ def finish_submission(workflow, content=None, base_url=None):
         submission.status = 'drafted'
         db.session.commit()
         content = content or find_drafted_content(submission)
+        try:
+            attach_images(submission, content)
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f'Press release {submission.id}: attaching photos failed: {e}', exc_info=True)
         notify_editor(submission, 'drafted', content_url=_content_url(submission, content, base_url))
     except Exception as e:
         db.session.rollback()
