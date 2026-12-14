@@ -230,8 +230,30 @@ def _collect_attachments(msg, out, depth=0):
 
 
 def dkim_passed(msg):
-    """Mailgun records its DKIM verdict in a header on the stored message."""
-    return str(msg.get('X-Mailgun-Dkim-Check-Result', '')).strip().lower() == 'pass'
+    """True when Mailgun's MX verified a DKIM signature aligned with the From domain.
+
+    Mailgun prepends an Authentication-Results header, so only the topmost
+    one is trusted (lower ones could come from the sender). Its dkim=pass
+    must be for the From domain or a parent of it, otherwise a validly
+    signed message from any domain could claim any From address.
+    """
+    results = msg.get_all('Authentication-Results') or []
+    if not results:
+        return False
+    header = ' '.join(str(results[0]).split())
+    authserv = header.split(';', 1)[0].strip().lower()
+    if not authserv.endswith('.mailgun.org'):
+        return False
+    from_domain = parseaddr(str(msg.get('From', '')))[1].rpartition('@')[2].strip().lower()
+    if not from_domain:
+        return False
+    for clause in header.split(';')[1:]:
+        m = re.match(r'\s*dkim=pass\b.*?\bheader\.d=([^\s;]+)', clause, re.I)
+        if m:
+            d = m.group(1).strip().lower()
+            if from_domain == d or from_domain.endswith('.' + d):
+                return True
+    return False
 
 
 # --- Sender and publication -------------------------------------------------
