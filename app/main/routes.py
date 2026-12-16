@@ -163,6 +163,41 @@ def press_release_image(id, image_id):
     return response
 
 
+@bp.route('/press-releases/<int:id>/publication', methods=['GET', 'POST'])
+@login_required
+def press_release_publication(id):
+    """Pick the publication for a forwarded release whose sender has several."""
+    from app.models import PressReleaseSubmission
+    from app import press_release as pr
+    submission = PressReleaseSubmission.query.get_or_404(id)
+    if submission.user_id != current_user.id and not current_user.has_role('admin'):
+        flash('That press release was forwarded by someone else.', 'error')
+        return redirect(url_for('main.dashboard'))
+    choices = pr.sender_publications(submission.user) if submission.user else []
+
+    if request.method == 'POST' and submission.status == 'awaiting_publication':
+        publication = next((p for p in choices if str(p.id) == request.form.get('publication_id')), None)
+        if publication is None:
+            flash('Pick one of the publications listed.', 'error')
+        else:
+            try:
+                started = pr.choose_publication(submission, publication, request.url_root)
+            except Exception as e:
+                current_app.logger.error(f'Press release {submission.id}: could not start draft: {e}', exc_info=True)
+                flash('Something went wrong starting the draft. The WATT team has the details.', 'error')
+                return redirect(url_for('main.press_release_publication', id=submission.id))
+            if started:
+                flash(f'Drafting "{submission.headline or submission.subject}" for {publication.name.strip()}. '
+                      'You\'ll get an email when it is ready.', 'success')
+                return redirect(url_for('main.dashboard', publication_id=publication.id))
+        return redirect(url_for('main.press_release_publication', id=submission.id))
+
+    content = pr.find_drafted_content(submission) if submission.status == 'drafted' else None
+    selected = request.args.get('publication_id', type=int)
+    return render_template('main/press_release_publication.html', title='Choose a publication',
+                           submission=submission, choices=choices, selected=selected, content=content)
+
+
 @bp.route('/content/<int:id>/images/<int:image_id>/feature', methods=['POST'])
 @login_required
 def feature_press_release_image(id, image_id):

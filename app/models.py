@@ -781,9 +781,11 @@ class PressReleaseSubmission(db.Model):
     the release text out of the body or attachments, saves it as a
     StaticSource, and fires the recipe workflow to draft the rewrite.
 
-    Status: received -> processing -> generating -> drafted,
-    or rejected (unknown/unauthenticated sender), needs_routing (no single
-    publication for the sender), failed.
+    Status: received -> processing -> generating -> drafted, with
+    awaiting_publication between processing and generating when the sender
+    has several publications and must pick one (main.press_release_publication);
+    or rejected (unknown/unauthenticated sender), needs_routing (sender has no
+    publication), failed.
     """
     id = db.Column(db.Integer, primary_key=True)
     message_id = db.Column(db.String(512), unique=True, nullable=False)

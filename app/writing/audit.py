@@ -63,7 +63,11 @@ in the evidence notes rather than treating its missing text as proof a claim is 
 unsupported.
 
 Check the draft for:
-1. Claims not supported by the sources (unsupported_claim).
+1. Claims not supported by the sources (unsupported_claim). This includes \
+the writer's own commentary: an assessment of why something matters, whom it \
+affects or what readers should watch that no source makes, and remarks on what \
+a source did not say, specify or disclose. The fix for those is \
+delete_sentence.
 2. Numeric or date errors (numeric_or_date_error).
 3. Missing attribution where a reader would need to know who said or reported \
 something (missing_attribution).

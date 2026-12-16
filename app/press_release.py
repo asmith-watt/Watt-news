@@ -359,10 +359,30 @@ def find_sender(from_email):
     return User.query.filter(func.lower(User.email) == from_email.lower(), User.is_active.is_(True)).first()
 
 
-def resolve_publication(user):
-    """The publication to draft for, or None when the sender has 0 or 2+."""
-    pubs = [p for p in user.publications if p.is_active]
-    return pubs[0] if len(pubs) == 1 else None
+def sender_publications(user):
+    """The active publications an editor can forward releases for."""
+    return sorted((p for p in user.publications if p.is_active), key=lambda p: p.name.strip().lower())
+
+
+def _norm(name):
+    return ' '.join((name or '').split()).lower()
+
+
+def publication_from_subject(publications, subject):
+    """The publication named in brackets in the subject, e.g.
+    "Fwd: [Feed Strategy] New plant", if it is one of the sender's."""
+    tags = {_norm(t) for t in re.findall(r'\[([^\[\]]{2,80})\]', subject or '')}
+    matches = [p for p in publications if _norm(p.name) in tags]
+    return matches[0] if len(matches) == 1 else None
+
+
+def resolve_publication(user, subject=''):
+    """The publication to draft for: the only one the sender has, or the one
+    named in the subject. None when the sender has 0, or 2+ and no tag."""
+    pubs = sender_publications(user)
+    if len(pubs) == 1:
+        return pubs[0]
+    return publication_from_subject(pubs, subject)
 
 
 # --- Claude ----------------------------------------------------------------
@@ -544,7 +564,7 @@ def _recent_count(submission):
         PressReleaseSubmission.user_id == submission.user_id,
         PressReleaseSubmission.id != submission.id,
         PressReleaseSubmission.received_at >= since,
-        PressReleaseSubmission.status.in_(('generating', 'drafted', 'processing')),
+        PressReleaseSubmission.status.in_(('generating', 'drafted', 'processing', 'awaiting_publication')),
     ).count()
 
 
@@ -573,11 +593,14 @@ def process_submission(submission, base_url):
         _finish(submission, 'rejected', 'Hourly limit reached')
         return notify_editor(submission, 'limit')
 
-    publication = resolve_publication(user)
-    if publication is None:
-        _finish(submission, 'needs_routing', 'Sender has no single active publication')
+    if not sender_publications(user):
+        _finish(submission, 'needs_routing', 'Sender has no active publication')
         return notify_editor(submission, 'needs_routing')
-    submission.publication_id = publication.id
+    # None when the sender has several and the subject doesn't name one:
+    # the release is read and saved below, then the editor picks.
+    publication = resolve_publication(user, submission.subject)
+    if publication is not None:
+        submission.publication_id = publication.id
 
     submission.attachments = [
         {'name': a['name'], 'content_type': a['content_type'], 'chars': len(a['text']), 'note': a['note']}
@@ -612,8 +635,36 @@ def process_submission(submission, base_url):
             db.session.rollback()
             logger.error(f'Press release {submission.id}: saving photos failed: {e}', exc_info=True)
 
+    if publication is None:
+        _finish(submission, 'awaiting_publication')
+        return notify_editor(submission, 'choose_publication', base_url=base_url)
+
     trigger_draft(submission, base_url)
     notify_editor(submission, 'generating')
+
+
+def choose_publication(submission, publication, base_url):
+    """The editor picked a publication for a parked release: start the draft.
+
+    Returns False when another request already claimed the submission (a
+    double click, or two links opened). Raises if the draft can't start,
+    after marking the submission failed.
+    """
+    claimed = (PressReleaseSubmission.query
+               .filter_by(id=submission.id, status='awaiting_publication')
+               .update({'status': 'processing', 'publication_id': publication.id},
+                       synchronize_session=False))
+    db.session.commit()
+    if not claimed:
+        return False
+    db.session.refresh(submission)
+    try:
+        trigger_draft(submission, base_url)
+    except Exception as e:
+        db.session.rollback()
+        _finish(submission, 'failed', f'Could not start the draft: {e}')
+        raise
+    return True
 
 
 def _finish(submission, status, error=None):
@@ -624,7 +675,7 @@ def _finish(submission, status, error=None):
 
 # --- Replies -------------------------------------------------------------------
 
-def notify_editor(submission, kind, content_url=None):
+def notify_editor(submission, kind, content_url=None, base_url=None):
     """Reply to the editor who forwarded the release. Never raises."""
     if not submission.from_email:
         return
@@ -643,10 +694,20 @@ def notify_editor(submission, kind, content_url=None):
         text += f':\n\n{content_url}' if content_url else ' in WATT.'
         if submission.embargo_until:
             text += f'\n\nReminder: embargoed until {submission.embargo_until}.'
-    elif kind == 'needs_routing':
+    elif kind == 'choose_publication':
         subject = f'[WATT] Which publication? {subject_ref}'
-        text = ("We couldn't tell which publication this press release is for, because your account isn't "
-                "linked to exactly one publication. Ask an admin to check your publication access, then forward it again.")
+        pubs = sender_publications(submission.user) if submission.user else []
+        links = '\n'.join(
+            f'{p.name.strip()}: {_external_url("main.press_release_publication", base_url, id=submission.id, publication_id=p.id)}'
+            for p in pubs)
+        text = (f'Which publication is "{subject_ref}" for? You work on more than one, so open the link for the '
+                f'right one and confirm, and the draft will start:\n\n{links}\n\n'
+                'Tip: to skip this step, put the publication name in square brackets in the subject when you '
+                'forward, for example [' + (pubs[0].name.strip() if pubs else 'Feed & Grain') + '].')
+    elif kind == 'needs_routing':
+        subject = f'[WATT] Not drafted: {subject_ref}'
+        text = ("This press release wasn't drafted because your WATT account isn't linked to a publication. "
+                "Ask an admin to add you to one, then forward it again.")
     elif kind == 'not_press_release':
         subject = f'[WATT] Not drafted: {subject_ref}'
         text = ("This email doesn't look like a press release, so no draft was written."
@@ -698,9 +759,13 @@ def finish_submission(workflow, content=None, base_url=None):
 
 def _content_url(submission, content, base_url=None):
     """Link for the editor's email; built outside a request in the worker."""
-    from flask import has_request_context
     endpoint, args = (('main.view_content', {'id': content.id}) if content
                       else ('main.dashboard', {'publication_id': submission.publication_id}))
+    return _external_url(endpoint, base_url, **args)
+
+
+def _external_url(endpoint, base_url=None, **args):
+    from flask import has_request_context
     if has_request_context() or not base_url:
         try:
             return url_for(endpoint, _external=True, **args)
