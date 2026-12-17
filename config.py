@@ -16,6 +16,9 @@ class Config:
 
     SQLALCHEMY_DATABASE_URI = database_url
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # RDS or the network can drop an idle connection; test each one before
+    # use and replace any older than 5 minutes instead of failing the query
+    SQLALCHEMY_ENGINE_OPTIONS = {'pool_pre_ping': True, 'pool_recycle': 300}
 
     # Session and CSRF hardening. Cookies stay first-party (SameSite=Lax) and,
     # on Heroku (DYNO is set), HTTPS-only; local http development still works.

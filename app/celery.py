@@ -53,4 +53,13 @@ def make_celery(app):
                 return self.run(*args, **kwargs)
 
     celery.Task = ContextTask
+
+    from celery.signals import worker_process_init
+
+    @worker_process_init.connect(weak=False, dispatch_uid='watt-dispose-db-pool')
+    def _fresh_db_pool(**kwargs):
+        # A forked worker must not reuse the parent's open DB sockets
+        from app import db
+        with app.app_context():
+            db.engine.dispose(close=False)
     return celery
