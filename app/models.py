@@ -783,7 +783,7 @@ class PressReleaseSubmission(db.Model):
 
     Status: received -> processing -> generating -> drafted, with
     awaiting_publication between processing and generating when the sender
-    has several publications and must pick one (main.press_release_publication);
+    has several publications and must pick one (main.press_release_choice);
     or rejected (unknown/unauthenticated sender), needs_routing (sender has no
     publication), failed.
     """
@@ -803,6 +803,11 @@ class PressReleaseSubmission(db.Model):
     editor_instructions = db.Column(db.Text)
     embargo_until = db.Column(db.String(128))  # as written in the release
     attachments = db.Column(db.JSON)  # [{name, content_type, chars, used}]
+    # What to write: 'news' (an article), 'product' or 'event' (a short
+    # listing; app/writing/listings.py). suggested_type is the intake's guess.
+    entry_type = db.Column(db.String(16), default='news', nullable=False, server_default='news')
+    suggested_type = db.Column(db.String(16))
+    listing = db.Column(db.JSON)  # product/event details from the release (listings.FIELDS)
 
     static_source_id = db.Column(db.Integer, db.ForeignKey('static_source.id', ondelete='SET NULL'), nullable=True)
     workflow_run_id = db.Column(db.String(36), db.ForeignKey('workflow_run.id'), nullable=True, index=True)

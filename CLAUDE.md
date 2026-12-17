@@ -48,7 +48,7 @@ Still on n8n: image generation (`N8N_IMAGE_WORKFLOW_URL`). n8n calls back into t
 - **ContentVersion** — one per LLM (ai_provider, ai_model, quality_score, content fields, CMS/Ghost push tracking).
 - **VersionAudit** — audit findings (issues JSON, overall_risk).
 - **PatchedVersion** — editor bot patched draft.
-- **PressReleaseSubmission** — a press release an editor emailed in; saved as a StaticSource and drafted by the native writer (`app/press_release.py`).
+- **PressReleaseSubmission** — a press release an editor emailed in; saved as a StaticSource and drafted by the native writer (`app/press_release.py`) as a news story, or as a product or event listing (`app/writing/listings.py`).
 - **WorkflowRun** — tracks n8n workflow execution (UUID passed to n8n, callbacks update status).
 - **NewsletterTemplate / Newsletter / NewsletterItem** — newsletter assembly.
 

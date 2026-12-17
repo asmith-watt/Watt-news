@@ -51,9 +51,19 @@ def article_template(content):
     from app import db
 
     ref = (content.extra_data or {}).get('template') or {}
-    if not ref.get('id'):
+    if not isinstance(ref.get('id'), int):   # none, or a built-in listing format
         return None
     return db.session.get(ArticleTemplate, ref['id'])
+
+
+def content_template_data(content):
+    """The format an article was written in, as template data: a built-in
+    listing format (app/writing/listings.py) or the publication's template."""
+    from app.writing.listings import template_for_ref
+    from app.writing.writer import template_data
+
+    return (template_for_ref((content.extra_data or {}).get('template'))
+            or template_data(article_template(content)))
 
 
 def seed_publication(publication, seed='feed_and_grain', replace=False):

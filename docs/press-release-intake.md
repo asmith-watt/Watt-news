@@ -13,12 +13,19 @@ rewrite for their publication and emails them a link.
    - matches the `From` address to an active WATT user, and (by default)
      requires Mailgun's DKIM check to have passed; unknown or unverified
      senders are dropped without a reply;
-   - picks the user's publication (phase 1: only users linked to exactly one
-     active publication; others get a "which publication?" reply);
+   - picks the user's publication: their only one, or the one named in
+     brackets in the subject (`[Feed & Grain]`). Otherwise the release is read
+     and parked as `awaiting_publication`, and the editor gets a "which
+     publication?" email linking to `/press-releases/<id>`;
    - reads the body and attachments: PDF, DOCX, text/HTML, and attached emails
      (Outlook "forward as attachment"). `.doc` and `.msg` are not read yet;
    - asks Claude (`PRESS_RELEASE_MODEL`) which part is the release, plus the
      headline, issuer, embargo, and any notes the editor wrote above the forward.
+     It also says what to write (`entry_type`): a **news** story, a **product**
+     listing (directory entry) or an **event** listing (calendar entry), and
+     pulls out the listing details (product name, company, model number,
+     website; event name, dates, location, organizer, website). A `[Product]`,
+     `[Event]` or `[News]` tag in the subject overrides the guess.
 4. The release is saved as a `StaticSource` and handed to the **native writer**
    (`write_article_job`) with the publication's default author profile and the
    editor's notes as instructions. It goes through the usual steps (outline,
@@ -26,9 +33,21 @@ rewrite for their publication and emails them a link.
    automatically) and shows in the candidates page's Writing now tray. The
    `WorkflowRun` has `workflow_type='press_release'`. With `WRITER_ENGINE=n8n`
    it goes to the n8n recipe workflow (`N8N_RECIPE_WORKFLOW_URL`) instead.
+   Product and event listings use built-in short formats
+   (`app/writing/listings.py`) instead of the publication's article templates:
+   a product is a name, a one-line tagline and a few bullets; an event is one
+   to three sentences. No site topics are suggested for them.
 5. When the job ends (or n8n calls `/api/workflow/<id>/complete`),
    `finish_submission()` marks the submission drafted or failed and emails the
-   editor a link to the article (or the dashboard).
+   editor a link to the article (or the dashboard). For listings it puts the
+   details on the article (`extra_data['listing']`), shown on the article page
+   as "Product/Event details for the CMS".
+6. The Drafting email and the article page link to `/press-releases/<id>`,
+   where the editor can write the release again as another type. The first
+   version stays; both share the release's photos (`extra_data['press_release_id']`).
+
+Phase 2 (not built yet): push listings to Mindful as unpublished PRODUCT /
+EVENT posts. Phase 3: upload the photos to Mindful, once Parameter1 says how.
 
 ## Setup
 

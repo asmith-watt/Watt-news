@@ -35,6 +35,7 @@ from app import db
 from app.models import (AuthorProfile, PressReleaseImage, PressReleaseSubmission, StaticSource,
                         User, WorkflowRun)
 from app.notifications import send_email
+from app.writing.listings import LABELS, TYPES, a_label, clean_listing, instructions_for, listing_fields
 
 logger = logging.getLogger(__name__)
 
@@ -339,16 +340,39 @@ def _image_path(content_id, image_id, thumb=False):
 
 def attach_images(submission, content):
     """Link the release's photos to its article; the first becomes the
-    featured image unless the article already has one."""
+    featured image unless the article already has one. A second draft of the
+    same release (another type) shares them through press_release_id."""
+    if content is None:
+        return
+    data = dict(content.extra_data or {})
+    data['press_release_id'] = submission.id
+    content.extra_data = data
     images = list(submission.images)
-    if not images or content is None:
+    if not images:
+        db.session.commit()
         return
     for image in images:
-        image.content_id = content.id
+        if image.content_id is None:
+            image.content_id = content.id
     if not content.image_url:
         content.image_url = _image_path(content.id, images[0].id)
         content.image_thumbnail = _image_path(content.id, images[0].id, thumb=True)
     db.session.commit()
+
+
+def content_images(content):
+    """The press-release photos an article can use: its release's, or (for
+    articles from before press_release_id was recorded) those linked to it."""
+    sub_id = (content.extra_data or {}).get('press_release_id')
+    if sub_id:
+        return (PressReleaseImage.query.filter_by(submission_id=sub_id)
+                .order_by(PressReleaseImage.position, PressReleaseImage.id).all())
+    return sorted(content.press_release_images, key=lambda i: (i.position or 0, i.id))
+
+
+def content_image(content, image_id):
+    """One of content_images(content), by id, or None."""
+    return next((i for i in content_images(content) if i.id == image_id), None)
 
 
 # --- Sender and publication -------------------------------------------------
@@ -376,6 +400,19 @@ def publication_from_subject(publications, subject):
     return matches[0] if len(matches) == 1 else None
 
 
+_TYPE_TAGS = {'news': 'news', 'article': 'news', 'story': 'news',
+              'product': 'product', 'products': 'product', 'new product': 'product',
+              'event': 'event', 'events': 'event'}
+
+
+def type_from_subject(subject):
+    """'news', 'product' or 'event' when the subject has a tag like
+    "[Product]", else None."""
+    found = {_TYPE_TAGS[t] for t in (_norm(t) for t in re.findall(r'\[([^\[\]]{2,80})\]', subject or ''))
+             if t in _TYPE_TAGS}
+    return found.pop() if len(found) == 1 else None
+
+
 def resolve_publication(user, subject=''):
     """The publication to draft for: the only one the sender has, or the one
     named in the subject. None when the sender has 0, or 2+ and no tag."""
@@ -399,14 +436,27 @@ _OUTPUT_SCHEMA = {
         'editor_instructions': {'type': 'string'},
         'embargo_until': {'type': 'string'},
         'reason': {'type': 'string'},
+        'entry_type': {'type': 'string', 'enum': list(TYPES)},
+        'product_name': {'type': 'string'},
+        'company': {'type': 'string'},
+        'model_number': {'type': 'string'},
+        'event_name': {'type': 'string'},
+        'start_date': {'type': 'string'},
+        'end_date': {'type': 'string'},
+        'location': {'type': 'string'},
+        'organizer': {'type': 'string'},
+        'website': {'type': 'string'},
     },
     'required': ['is_press_release', 'source', 'attachment_number', 'press_release_text', 'headline',
-                 'organization', 'editor_instructions', 'embargo_until', 'reason'],
+                 'organization', 'editor_instructions', 'embargo_until', 'reason', 'entry_type',
+                 'product_name', 'company', 'model_number', 'event_name', 'start_date', 'end_date',
+                 'location', 'organizer', 'website'],
     'additionalProperties': False,
 }
 
 _SYSTEM_PROMPT = """You sort emails that editors at a news publication forward to an intake mailbox. \
-Each one should contain a press release the editor wants written up as an article.
+Each one should contain a press release the editor wants written up: as a news article, or as a \
+short product directory entry or event calendar entry.
 
 Work out:
 - whether the email contains a press release (or similar announcement) that could be written up. \
@@ -421,7 +471,20 @@ message, about how to cover it (angle, length, what to emphasise). Copy it as wr
 A bare "FYI" or "see below" is not an instruction.
 - headline: the release's own headline, or a short factual one if it has none.
 - organization: who issued the release.
-- embargo_until: the embargo date and time exactly as the release states it, or empty if there is none."""
+- embargo_until: the embargo date and time exactly as the release states it, or empty if there is none.
+- entry_type: how the publication would run it. "product" when the release's main news is a \
+product, machine, ingredient, software or service being introduced or updated (it would go in \
+the product directory). "event" when it mainly announces an upcoming conference, trade show, \
+seminar, webinar or similar (it would go in the event calendar). "news" for everything else: \
+acquisitions, expansions, plant openings, people, results, research, recalls, and product or \
+event news that is really a business story. An editor's instruction about this wins.
+- For a product, fill product_name (as the company brands it), company (the maker, short name, \
+e.g. "ABB" not "ABB Ltd."), model_number (only if the release gives one) and website (the \
+product's web page if the release gives one, else the company's). Leave event fields empty.
+- For an event, fill event_name (its official name), start_date and end_date (YYYY-MM-DD; the \
+same date twice for a one-day event; empty if not given), location (venue and city, as written), \
+organizer (short name) and website (the event's page). Leave product fields empty.
+- For news, leave all of those empty. Never guess a value the release doesn't give."""
 
 
 def analyze_email(parsed):
@@ -476,6 +539,8 @@ def _default_author(publication_id):
 
 
 def _save_release_source(submission):
+    if submission.static_source is not None and submission.static_source.publication_id == submission.publication_id:
+        return submission.static_source   # a redo (another type) reuses it
     headline = submission.headline or submission.subject or 'Press release'
     source = StaticSource(
         publication_id=submission.publication_id,
@@ -500,12 +565,18 @@ def trigger_draft(submission, base_url):
         from app.tasks import start_article_job
         source = _save_release_source(submission)
         author = _default_author(submission.publication_id)
+        kind = submission.entry_type if submission.entry_type in ('product', 'event') else None
+        instructions = '\n\n'.join(filter(None, [
+            submission.editor_instructions,
+            instructions_for(kind, listing_fields(kind, submission.listing or {})),
+        ])) or None
         run = start_article_job(
             submission.publication, 'press_release', triggered_by_id=submission.user_id,
             static_source_ids=[source.id],
             author_profile_id=author.id if author else None,
-            instructions=submission.editor_instructions,
+            instructions=instructions,
             finish_base_url=base_url,
+            listing=kind,
         )
         submission.workflow_run_id = run.id
         submission.status = 'generating'
@@ -615,6 +686,9 @@ def process_submission(submission, base_url):
     submission.organization = (analysis.get('organization') or '')[:256] or None
     submission.editor_instructions = (analysis.get('editor_instructions') or '').strip() or None
     submission.embargo_until = (analysis.get('embargo_until') or '').strip()[:128] or None
+    submission.suggested_type = analysis.get('entry_type') if analysis.get('entry_type') in TYPES else 'news'
+    submission.entry_type = type_from_subject(submission.subject) or submission.suggested_type
+    submission.listing = clean_listing(analysis)
     if not analysis.get('is_press_release'):
         _finish(submission, 'failed', f"Not a press release: {analysis.get('reason') or ''}".strip())
         return notify_editor(submission, 'not_press_release')
@@ -640,11 +714,12 @@ def process_submission(submission, base_url):
         return notify_editor(submission, 'choose_publication', base_url=base_url)
 
     trigger_draft(submission, base_url)
-    notify_editor(submission, 'generating')
+    notify_editor(submission, 'generating', base_url=base_url)
 
 
-def choose_publication(submission, publication, base_url):
-    """The editor picked a publication for a parked release: start the draft.
+def choose_publication(submission, publication, base_url, entry_type=None):
+    """The editor picked a publication (and maybe the type) for a parked
+    release: start the draft.
 
     Returns False when another request already claimed the submission (a
     double click, or two links opened). Raises if the draft can't start,
@@ -652,7 +727,38 @@ def choose_publication(submission, publication, base_url):
     """
     claimed = (PressReleaseSubmission.query
                .filter_by(id=submission.id, status='awaiting_publication')
-               .update({'status': 'processing', 'publication_id': publication.id},
+               .update({'status': 'processing', 'publication_id': publication.id,
+                        'entry_type': entry_type if entry_type in TYPES else submission.entry_type},
+                       synchronize_session=False))
+    db.session.commit()
+    if not claimed:
+        return False
+    db.session.refresh(submission)
+    try:
+        trigger_draft(submission, base_url)
+    except Exception as e:
+        db.session.rollback()
+        _finish(submission, 'failed', f'Could not start the draft: {e}')
+        raise
+    return True
+
+
+REDRAFT_STATUSES = ('generating', 'drafted', 'failed')
+
+
+def redraft(submission, entry_type, base_url):
+    """Write the release again as another type (news story, product or
+    event listing) for the same publication. The earlier draft stays.
+
+    Returns False when it can't be redone now (another request claimed it,
+    or it never got as far as a publication and release text).
+    """
+    if entry_type not in TYPES or not submission.publication_id or not submission.extracted_text:
+        return False
+    claimed = (PressReleaseSubmission.query
+               .filter(PressReleaseSubmission.id == submission.id,
+                       PressReleaseSubmission.status.in_(REDRAFT_STATUSES))
+               .update({'status': 'processing', 'entry_type': entry_type, 'error': None},
                        synchronize_session=False))
     db.session.commit()
     if not claimed:
@@ -681,16 +787,22 @@ def notify_editor(submission, kind, content_url=None, base_url=None):
         return
     subject_ref = submission.headline or submission.subject or 'your press release'
     pub = submission.publication.name if submission.publication else None
+    entry = submission.entry_type if submission.entry_type in TYPES else 'news'
+    label = LABELS[entry]
     if kind == 'generating':
         subject = f'[WATT] Drafting: {subject_ref}'
-        text = f'Got it. A draft of "{subject_ref}" is being written for {pub}. You\'ll get another email when it is ready.'
+        what = 'A draft of' if entry == 'news' else f'{a_label(entry).capitalize()} from'
+        text = (f'Got it. {what} "{subject_ref}" is being written for {pub}. '
+                'You\'ll get another email when it is ready.')
+        text += '\n\n' + _type_line(submission, base_url)
         if submission.editor_instructions:
             text += f'\n\nYour notes, passed to the writer:\n{submission.editor_instructions}'
         if submission.embargo_until:
             text += f'\n\nNote: the release is embargoed until {submission.embargo_until}. Hold the draft until then.'
     elif kind == 'drafted':
         subject = f'[WATT] Draft ready: {subject_ref}'
-        text = f'The draft of "{subject_ref}" for {pub} is ready to review'
+        what = 'draft of' if entry == 'news' else f'{label} from'
+        text = f'The {what} "{subject_ref}" for {pub} is ready to review'
         text += f':\n\n{content_url}' if content_url else ' in WATT.'
         if submission.embargo_until:
             text += f'\n\nReminder: embargoed until {submission.embargo_until}.'
@@ -698,12 +810,15 @@ def notify_editor(submission, kind, content_url=None, base_url=None):
         subject = f'[WATT] Which publication? {subject_ref}'
         pubs = sender_publications(submission.user) if submission.user else []
         links = '\n'.join(
-            f'{p.name.strip()}: {_external_url("main.press_release_publication", base_url, id=submission.id, publication_id=p.id)}'
+            f'{p.name.strip()}: {_external_url("main.press_release_choice", base_url, id=submission.id, publication_id=p.id)}'
             for p in pubs)
         text = (f'Which publication is "{subject_ref}" for? You work on more than one, so open the link for the '
                 f'right one and confirm, and the draft will start:\n\n{links}\n\n'
+                f'It looks like {_type_phrase(entry)}, so it will be written as {a_label(entry)}. '
+                'You can change that on the same page.\n\n'
                 'Tip: to skip this step, put the publication name in square brackets in the subject when you '
-                'forward, for example [' + (pubs[0].name.strip() if pubs else 'Feed & Grain') + '].')
+                'forward, for example [' + (pubs[0].name.strip() if pubs else 'Feed & Grain') + ']. '
+                'Add [Product], [Event] or [News] to say what to write.')
     elif kind == 'needs_routing':
         subject = f'[WATT] Not drafted: {subject_ref}'
         text = ("This press release wasn't drafted because your WATT account isn't linked to a publication. "
@@ -729,6 +844,35 @@ def notify_editor(submission, kind, content_url=None, base_url=None):
         logger.error(f'Press release {submission.id}: reply email failed: {e}')
 
 
+def _type_phrase(entry):
+    return {'product': 'a product announcement', 'event': 'an event announcement'}.get(entry, 'news')
+
+
+def _type_line(submission, base_url=None):
+    """The 'written as X; change it here' line for the Drafting email."""
+    entry = submission.entry_type if submission.entry_type in TYPES else 'news'
+    others = ' or '.join(a_label(t) for t in TYPES if t != entry)
+    url = _external_url('main.press_release_choice', base_url, id=submission.id)
+    line = f'It is being written as {a_label(entry)}.'
+    if url:
+        line += f' If it should be {others} instead, choose here: {url}'
+    line += '\n(Add [Product], [Event] or [News] to the subject when you forward to set this yourself.)'
+    return line
+
+
+def record_listing(submission, content):
+    """Put the listing details from the release on the article for the
+    editor to copy into the CMS (content.extra_data['listing'])."""
+    if content is None or submission.entry_type not in ('product', 'event'):
+        return
+    data = dict(content.extra_data or {})
+    data['listing'] = {'type': submission.entry_type,
+                       'fields': listing_fields(submission.entry_type, submission.listing or {}),
+                       'submission_id': submission.id}
+    content.extra_data = data   # reassign so SQLAlchemy sees the change
+    db.session.commit()
+
+
 def finish_submission(workflow, content=None, base_url=None):
     """A press-release writing run ended: mark the submission drafted or
     failed and email the editor. Called by the native article job (with the
@@ -746,6 +890,11 @@ def finish_submission(workflow, content=None, base_url=None):
         submission.status = 'drafted'
         db.session.commit()
         content = content or find_drafted_content(submission)
+        try:
+            record_listing(submission, content)
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f'Press release {submission.id}: saving listing details failed: {e}', exc_info=True)
         try:
             attach_images(submission, content)
         except Exception as e:

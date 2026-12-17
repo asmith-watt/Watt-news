@@ -141,7 +141,10 @@ def view_content(id):
         flash('Access denied', 'error')
         return redirect(url_for('main.dashboard'))
 
-    return render_template('main/content_detail.html', title=content.title, content=content)
+    from app.press_release import content_images
+    from app.writing.listings import FIELDS
+    return render_template('main/content_detail.html', title=content.title, content=content,
+                           pr_images=content_images(content), listing_field_labels=FIELDS)
 
 
 @bp.route('/content/<int:id>/images/<int:image_id>')
@@ -150,11 +153,13 @@ def press_release_image(id, image_id):
     """A photo from the press release this article was drafted from."""
     from io import BytesIO
     from flask import abort, send_file
-    from app.models import PressReleaseImage
+    from app import press_release as pr
     content = NewsContent.query.get_or_404(id)
     if not current_user.has_role('admin') and not current_user.has_publication_access(content.publication_id):
         abort(403)
-    image = PressReleaseImage.query.filter_by(id=image_id, content_id=content.id).first_or_404()
+    image = pr.content_image(content, image_id)
+    if image is None:
+        abort(404)
     thumb = request.args.get('size') == 'thumb'
     response = send_file(BytesIO(image.thumbnail if thumb else image.data), mimetype='image/jpeg',
                          download_name=image.download_name, max_age=86400)
@@ -163,51 +168,72 @@ def press_release_image(id, image_id):
     return response
 
 
-@bp.route('/press-releases/<int:id>/publication', methods=['GET', 'POST'])
+@bp.route('/press-releases/<int:id>/publication', methods=['GET', 'POST'])  # links in older emails
+@bp.route('/press-releases/<int:id>', methods=['GET', 'POST'])
 @login_required
-def press_release_publication(id):
-    """Pick the publication for a forwarded release whose sender has several."""
+def press_release_choice(id):
+    """A forwarded release: pick its publication (when the sender has
+    several) and what to write (news story, product or event listing), or
+    write it again as another type."""
     from app.models import PressReleaseSubmission
     from app import press_release as pr
+    from app.writing.listings import LABELS, TYPES, a_label
     submission = PressReleaseSubmission.query.get_or_404(id)
     if submission.user_id != current_user.id and not current_user.has_role('admin'):
         flash('That press release was forwarded by someone else.', 'error')
         return redirect(url_for('main.dashboard'))
     choices = pr.sender_publications(submission.user) if submission.user else []
+    headline = submission.headline or submission.subject or 'the press release'
 
-    if request.method == 'POST' and submission.status == 'awaiting_publication':
-        publication = next((p for p in choices if str(p.id) == request.form.get('publication_id')), None)
-        if publication is None:
-            flash('Pick one of the publications listed.', 'error')
-        else:
-            try:
-                started = pr.choose_publication(submission, publication, request.url_root)
-            except Exception as e:
-                current_app.logger.error(f'Press release {submission.id}: could not start draft: {e}', exc_info=True)
-                flash('Something went wrong starting the draft. The WATT team has the details.', 'error')
-                return redirect(url_for('main.press_release_publication', id=submission.id))
-            if started:
-                flash(f'Drafting "{submission.headline or submission.subject}" for {publication.name.strip()}. '
-                      'You\'ll get an email when it is ready.', 'success')
-                return redirect(url_for('main.dashboard', publication_id=publication.id))
-        return redirect(url_for('main.press_release_publication', id=submission.id))
+    if request.method == 'POST':
+        entry_type = request.form.get('entry_type')
+        if entry_type not in TYPES:
+            flash('Pick what to write.', 'error')
+            return redirect(url_for('main.press_release_choice', id=submission.id))
+        try:
+            if submission.status == 'awaiting_publication':
+                publication = next((p for p in choices if str(p.id) == request.form.get('publication_id')), None)
+                if publication is None:
+                    flash('Pick one of the publications listed.', 'error')
+                    return redirect(url_for('main.press_release_choice', id=submission.id))
+                started = pr.choose_publication(submission, publication, request.url_root, entry_type)
+            elif submission.status in pr.REDRAFT_STATUSES:
+                started = pr.redraft(submission, entry_type, request.url_root)
+            else:
+                started = False
+        except Exception as e:
+            current_app.logger.error(f'Press release {submission.id}: could not start draft: {e}', exc_info=True)
+            flash('Something went wrong starting the draft. The WATT team has the details.', 'error')
+            return redirect(url_for('main.press_release_choice', id=submission.id))
+        if started:
+            flash(f'Writing {a_label(entry_type)} from "{headline}" for {submission.publication.name.strip()}. '
+                  'You\'ll get an email when it is ready.', 'success')
+            return redirect(url_for('main.dashboard', publication_id=submission.publication_id))
+        flash('That release can\'t be written again right now.', 'error')
+        return redirect(url_for('main.press_release_choice', id=submission.id))
 
     content = pr.find_drafted_content(submission) if submission.status == 'drafted' else None
     selected = request.args.get('publication_id', type=int)
-    return render_template('main/press_release_publication.html', title='Choose a publication',
-                           submission=submission, choices=choices, selected=selected, content=content)
+    return render_template('main/press_release_choice.html', title='Forwarded press release',
+                           submission=submission, choices=choices, selected=selected, content=content,
+                           types=[(t, LABELS[t]) for t in TYPES], labels=LABELS,
+                           can_redraft=(submission.status in pr.REDRAFT_STATUSES
+                                        and bool(submission.extracted_text and submission.publication_id)))
 
 
 @bp.route('/content/<int:id>/images/<int:image_id>/feature', methods=['POST'])
 @login_required
 def feature_press_release_image(id, image_id):
     """Make a press-release photo the article's featured image."""
-    from app.models import PressReleaseImage
+    from flask import abort
+    from app import press_release as pr
     content = NewsContent.query.get_or_404(id)
     if not current_user.has_role('admin') and not current_user.has_publication_access(content.publication_id):
         flash('Access denied', 'error')
         return redirect(url_for('main.dashboard'))
-    image = PressReleaseImage.query.filter_by(id=image_id, content_id=content.id).first_or_404()
+    image = pr.content_image(content, image_id)
+    if image is None:
+        abort(404)
     content.image_url = url_for('main.press_release_image', id=content.id, image_id=image.id)
     content.image_thumbnail = url_for('main.press_release_image', id=content.id, image_id=image.id, size='thumb')
     db.session.commit()

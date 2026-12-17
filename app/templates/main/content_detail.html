@@ -73,7 +73,6 @@
         {% endif %}
         <div id="imageStatus" class="cd-notice hidden" style="margin-top:10px" role="status"></div>
 
-        {% set pr_images = content.press_release_images %}
         {% if pr_images %}
         {% set pr_org = pr_images[0].submission.organization %}
         <div class="cd-prphotos">
@@ -340,6 +339,30 @@
             <h3>Article format</h3>
             <p style="margin:0;font-size:13.5px">{{ article_format.name }}{% if article_format.auto %} <span class="cd-muted">(picked by the writer)</span>{% endif %}</p>
             {% if article_format.reason %}<p class="cd-muted" style="margin:4px 0 0;font-size:12.5px">{{ article_format.reason }}</p>{% endif %}
+            {% set pr_id = (content.extra_data or {}).get('press_release_id') %}
+            {% if pr_id and not (content.extra_data or {}).get('listing') %}
+            <p style="margin:4px 0 0;font-size:12.5px"><a class="cd-link" href="{{ url_for('main.press_release_choice', id=pr_id) }}">Write the press release as a product or event listing</a></p>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% set listing = (content.extra_data or {}).get('listing') %}
+        {% if listing %}
+        <div>
+            <h3>{{ 'Product' if listing.type == 'product' else 'Event' }} details for the CMS</h3>
+            <p class="cd-muted" style="margin:0 0 6px;font-size:12.5px">From the press release. Enter these in the CMS's {{ 'Product' if listing.type == 'product' else 'Event' }} post{% if listing.type == 'product' %}; the deck is the tagline{% endif %}.</p>
+            <dl class="cd-listing">
+                {% for key, label in listing_field_labels.get(listing.type, []) %}
+                {% set value = (listing.fields or {}).get(key) %}
+                <dt>{{ label }}</dt>
+                <dd>{% if not value %}<span class="cd-muted">not in the release</span>
+                    {% elif value.startswith('http') %}<a href="{{ value }}" target="_blank" rel="noopener">{{ value }}</a>
+                    {% else %}{{ value }}{% endif %}</dd>
+                {% endfor %}
+            </dl>
+            {% if listing.submission_id %}
+            <p style="margin:6px 0 0;font-size:12.5px"><a class="cd-link" href="{{ url_for('main.press_release_choice', id=listing.submission_id) }}">Write it as another type</a></p>
+            {% endif %}
         </div>
         {% endif %}
 

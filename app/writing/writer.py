@@ -277,7 +277,15 @@ def write_fields(template=None):
         rule = 'Use "## " sentence-case subheads as the article format describes.'
     else:
         rule = 'No subheads.'
-    return _FIELDS.replace('{subheads}', rule)
+    fields = _FIELDS.replace('{subheads}', rule)
+    if template and template.get('own_fields'):
+        # Listings (listings.py) define title, deck, teaser, summary and body
+        # in their own format
+        lines = [ln for ln in fields.split('\n')
+                 if not ln.startswith(('- title:', '- deck:', '- teaser:', '- summary:', '- body:'))]
+        fields = '\n'.join(lines).replace(
+            'FIELDS\n', 'FIELDS\n\n- title, deck, teaser, summary, body: as the format above describes.', 1)
+    return fields
 
 
 REWRITE_SYSTEM = """You are a copy editor at a trade publication. Some \
@@ -748,12 +756,15 @@ def queued_progress(publication, candidate_ids=(), urls=(), static_source_ids=()
 
 
 def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static_source_ids=(),
-                    author=None, instructions=None, client=None, template_id=None):
+                    author=None, instructions=None, client=None, template_id=None, listing=None):
     """Write one article from any mix of candidates, URLs and pasted sources.
 
     Runs in the calling thread and reports each step on workflow_run (see
     progress.py). Returns the new NewsContent; raises WritingError when no
     source has any text or a writing step fails.
+
+    `listing` ('product' or 'event') writes a short directory or calendar
+    entry in a built-in format (listings.py) instead of an article.
     """
     candidates, statics = load_job_sources(publication, candidate_ids, static_source_ids)
     label = job_label(candidates, urls, statics)
@@ -792,9 +803,13 @@ def run_article_job(publication, workflow_run, candidate_ids=(), urls=(), static
         run_words = current_app.config.get('WRITER_COPY_RUN_WORDS') or DEFAULT_RUN_WORDS
         # The editor's format, or let the outliner pick among the publication's
         from app.writing.article_templates import active_templates, get_template
-        chosen = template_data(get_template(publication, template_id))
+        from app.writing.listings import listing_template
+        chosen = listing_template(listing) or template_data(get_template(publication, template_id))
         options = {} if chosen else {str(t.id): template_data(t) for t in active_templates(publication)}
-        assignment = make_assignment(candidates, sources, author, site_topic_choices(publication),
+        # Site topics are the news sections; a listing's directory or calendar
+        # section is picked in the CMS
+        topics = ('', {}) if listing_template(listing) else site_topic_choices(publication)
+        assignment = make_assignment(candidates, sources, author, topics,
                                      instructions=instructions, key='article',
                                      template=chosen, template_options=options)
         article = produce_article(

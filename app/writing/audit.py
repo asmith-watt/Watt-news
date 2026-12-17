@@ -360,11 +360,10 @@ def run_audit(content, workflow_run, client=None, report=None, sources=None):
     # Style: the publication's house style and the format the article was
     # written in. Articles from before templates are checked for facts and
     # house style only.
-    from app.writing.article_templates import article_template
+    from app.writing.article_templates import content_template_data
     from app.writing.style_lint import lint_draft
-    from app.writing.writer import template_data
     house_style = (getattr(content.publication, 'style_guide', None) or '').strip() or None
-    template = template_data(article_template(content))
+    template = content_template_data(content)
     lint = lint_draft(draft, template) if (house_style or template) else None
     audit = audit_draft(client, model, content.title, draft, sources_block,
                         system=build_audit_system(house_style, template), lint=lint)

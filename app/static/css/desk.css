@@ -520,3 +520,8 @@ select.cd-input { appearance: none; background: var(--surface) url("data:image/s
 /* Tailwind's CDN styles load after this file, but page-level <style> blocks load
    after Tailwind; keep .hidden winning over any display rule inside .cd. */
 .cd .hidden { display: none; }
+
+/* Product / event details on the article page (press-release listings) */
+.cd-listing { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13.5px; }
+.cd-listing dt { color: var(--muted); }
+.cd-listing dd { margin: 0; overflow-wrap: anywhere; }

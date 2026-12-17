@@ -1203,7 +1203,7 @@ def start_audit(content, triggered_by_id=None):
 
 def start_article_job(publication, workflow_type, triggered_by_id=None, candidate_ids=(), urls=(),
                       static_source_ids=(), author_profile_id=None, instructions=None,
-                      template_id=None, finish_base_url=None):
+                      template_id=None, finish_base_url=None, listing=None):
     """Create a WorkflowRun and queue the native writer for one article."""
     from app.writing.writer import queued_progress
     run = WorkflowRun(
@@ -1224,6 +1224,7 @@ def start_article_job(publication, workflow_type, triggered_by_id=None, candidat
         'author_profile_id': author_profile_id,
         'instructions': instructions,
         'template_id': template_id,   # None: the writer picks the format
+        'listing': listing,           # 'product' / 'event': a short listing, not an article
         'base_url': finish_base_url,  # for links in follow-up emails (press releases)
     })
     return run
@@ -1254,6 +1255,7 @@ def write_article_job(workflow_run_id, spec):
             author=author,
             instructions=spec.get('instructions'),
             template_id=spec.get('template_id'),
+            listing=spec.get('listing'),
         )
         run.status = 'completed'
         result = {'status': 'completed', 'content_id': content.id}
