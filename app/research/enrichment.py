@@ -275,12 +275,16 @@ def _enrich_web_article(url: str, metadata: dict, source_url: str = None) -> dic
         metadata['enrichment_error'] = 'Firecrawl scrape returned no content'
 
     # Extract publish date: OG meta → page content → URL pattern
-    page_meta = scrape_data.get('metadata', {})
-    published_date = (
-        _extract_publish_date(page_meta)
-        or _extract_date_from_content(markdown)
-        or _extract_date_from_url(url)
-    )
+    page_meta = scrape_data.get('metadata') or {}
+    try:
+        published_date = (
+            _extract_publish_date(page_meta)
+            or _extract_date_from_content(markdown)
+            or _extract_date_from_url(url)
+        )
+    except Exception as e:  # a bad date must never throw away the scraped text
+        logger.warning(f"Publish date extraction failed for {url}: {e}")
+        published_date = None
     if published_date:
         metadata['extracted_published_date'] = published_date.isoformat()
 
@@ -348,17 +352,32 @@ def _extract_publish_date(page_metadata: dict) -> Optional[datetime]:
         value = page_metadata.get(field)
         if value:
             try:
-                dt = parse_date(str(value))
+                dt = _parse_meta_date(value, parse_date)
                 # Sanity check: not in the future, not older than 10 years
                 now = datetime.now(timezone.utc)
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
                 if dt <= now and (now - dt).days < 3650:
                     return dt
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 continue
 
     return None
+
+
+def _parse_meta_date(value, parse_date) -> datetime:
+    """Parse a meta-tag date: ISO/text, or a Unix timestamp in seconds or ms.
+
+    Some sites (iol.co.za) give publishedTime as epoch milliseconds, which
+    dateutil can't read and overflows on.
+    """
+    text = str(value).strip()
+    if re.fullmatch(r'\d{9,13}(\.\d+)?', text):
+        ts = float(text)
+        if ts > 1e11:  # milliseconds
+            ts /= 1000
+        return datetime.fromtimestamp(ts, tz=timezone.utc)
+    return parse_date(text)
 
 
 # Patterns for dates in page content (first ~1000 chars)
